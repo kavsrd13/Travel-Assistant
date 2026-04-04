@@ -37,7 +37,8 @@ The system uses 6 specialized agents orchestrated via the Magentic pattern:
 
 ```
 TravelAssistant/
-├── main.py                  # Entry point — builds agents & runs workflow
+├── main.py                  # CLI entry point — runs workflow in terminal
+├── app.py                   # Streamlit web UI
 ├── agents/
 │   ├── __init__.py
 │   ├── flightsearch.py      # Google Flights search tool
@@ -82,7 +83,7 @@ source .venv/bin/activate
 ### 3. Install dependencies
 
 ```bash
-pip install agent-framework agent-framework-openai agent-framework-orchestrations serpapi python-dotenv pydantic
+pip install agent-framework agent-framework-openai agent-framework-orchestrations serpapi python-dotenv pydantic streamlit
 ```
 
 ### 4. Configure environment variables
@@ -104,6 +105,16 @@ SERPAPI_KEY=your-serpapi-key
 
 ### 5. Run the application
 
+**Option A — Web UI (Streamlit):**
+
+```bash
+streamlit run app.py
+```
+
+This opens a beautiful chat-based interface at `http://localhost:8501`.
+
+**Option B — Terminal / CLI:**
+
 ```bash
 python main.py
 ```
@@ -116,17 +127,18 @@ To verify your SerpAPI key works with all engines:
 python Test/check_apis.py
 ```
 
+## Screenshot
+
+The Streamlit UI features:
+- Dark-themed gradient design with a chat interface
+- Sidebar showing all 6 agents and their roles
+- Quick-start prompt buttons for common travel queries
+- Real-time agent collaboration indicator
+- Agent-labeled responses with icons
+
 ## License
 
 MIT
-
-## Setup
-
-### Prerequisites
-
-```bash
-pip install streamlit python-dotenv google-search-results agent-framework-azure-ai azure-identity
-```
 
 ### Environment Variables
 

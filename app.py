@@ -1,0 +1,644 @@
+import os
+import asyncio
+import html as html_lib
+import streamlit as st
+
+from agent_framework import Agent
+from agent_framework.orchestrations import MagenticBuilder
+from agent_framework_openai import OpenAIChatCompletionClient
+from agents.flightsearch import search_flights
+from agents.hotels import search_hotels
+from agents.sightseeing import search_sightseeing
+from agents.tripadvisor import search_tripadvisor
+from agents.cost_calculator import calculate_trip_cost
+from agents.itinerary_generator import generate_itinerary
+from pdf_export import generate_pdf
+
+# ── Page config ──────────────────────────────────────────────────────────────
+st.set_page_config(
+    page_title="Travel Assistant",
+    page_icon="✈️",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+# ── Custom CSS ───────────────────────────────────────────────────────────────
+st.markdown("""
+<style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+    .main { background: linear-gradient(135deg, #0f0c29 0%, #302b63 50%, #24243e 100%); }
+    .stApp { background: linear-gradient(135deg, #0f0c29 0%, #302b63 50%, #24243e 100%); }
+
+    .hero-title {
+        font-family: 'Inter', sans-serif;
+        font-size: 2.8rem;
+        font-weight: 700;
+        background: linear-gradient(90deg, #00d2ff, #7b2ff7, #ff6b6b);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        text-align: center;
+        margin-bottom: 0;
+        letter-spacing: -0.5px;
+    }
+    .hero-sub {
+        font-family: 'Inter', sans-serif;
+        font-size: 1.05rem;
+        color: #a0a0c0;
+        text-align: center;
+        margin-top: 4px;
+        margin-bottom: 30px;
+    }
+
+    /* Sidebar */
+    section[data-testid="stSidebar"] {
+        background: linear-gradient(180deg, #1a1a3e 0%, #16163a 100%);
+        border-right: 1px solid rgba(123, 47, 247, 0.15);
+    }
+    section[data-testid="stSidebar"] .stMarkdown h3 {
+        color: #c0c0ff !important;
+        font-family: 'Inter', sans-serif;
+    }
+
+    /* Agent card */
+    .agent-card {
+        background: rgba(255,255,255,0.04);
+        border: 1px solid rgba(123, 47, 247, 0.25);
+        border-radius: 12px;
+        padding: 16px 18px;
+        margin-bottom: 14px;
+        backdrop-filter: blur(6px);
+        transition: border-color 0.3s;
+    }
+    .agent-card:hover { border-color: rgba(0,210,255,0.5); }
+    .agent-name {
+        font-family: 'Inter', sans-serif;
+        font-weight: 600;
+        font-size: 0.95rem;
+        color: #e0e0ff;
+        margin-bottom: 2px;
+    }
+    .agent-desc {
+        font-family: 'Inter', sans-serif;
+        font-size: 0.82rem;
+        color: #9090b0;
+    }
+
+    /* Status pill */
+    .status-connected {
+        display: inline-block;
+        background: rgba(0,200,83,0.15);
+        color: #00c853;
+        border: 1px solid rgba(0,200,83,0.3);
+        border-radius: 20px;
+        padding: 4px 14px;
+        font-size: 0.78rem;
+        font-family: 'Inter', sans-serif;
+        font-weight: 600;
+    }
+    .status-disconnected {
+        display: inline-block;
+        background: rgba(255,82,82,0.15);
+        color: #ff5252;
+        border: 1px solid rgba(255,82,82,0.3);
+        border-radius: 20px;
+        padding: 4px 14px;
+        font-size: 0.78rem;
+        font-family: 'Inter', sans-serif;
+        font-weight: 600;
+    }
+
+    /* Chat messages */
+    .user-msg {
+        background: linear-gradient(135deg, #7b2ff7 0%, #5b1fd7 100%);
+        color: #ffffff;
+        border-radius: 18px 18px 4px 18px;
+        padding: 14px 20px;
+        margin: 8px 0 8px auto;
+        max-width: 75%;
+        font-family: 'Inter', sans-serif;
+        font-size: 0.95rem;
+        box-shadow: 0 4px 15px rgba(123,47,247,0.25);
+        width: fit-content;
+        margin-left: auto;
+    }
+    .bot-msg {
+        background: rgba(255,255,255,0.06);
+        border: 1px solid rgba(255,255,255,0.08);
+        color: #e0e0f0;
+        border-radius: 18px 18px 18px 4px;
+        padding: 14px 20px;
+        margin: 8px auto 8px 0;
+        max-width: 85%;
+        font-family: 'Inter', sans-serif;
+        font-size: 0.93rem;
+        backdrop-filter: blur(6px);
+        line-height: 1.6;
+    }
+    .bot-msg table { width: 100%; border-collapse: collapse; margin: 10px 0; }
+    .bot-msg th { background: rgba(123,47,247,0.2); color: #d0d0ff; padding: 8px 12px; text-align: left; border-bottom: 1px solid rgba(123,47,247,0.3); font-size: 0.85rem; }
+    .bot-msg td { padding: 7px 12px; border-bottom: 1px solid rgba(255,255,255,0.05); font-size: 0.85rem; }
+    .bot-msg a { color: #00d2ff; text-decoration: none; }
+    .bot-msg a:hover { text-decoration: underline; }
+
+    .agent-label {
+        font-family: 'Inter', sans-serif;
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: #7b2ff7;
+        text-transform: uppercase;
+        letter-spacing: 1px;
+        margin-bottom: 4px;
+    }
+
+    /* Thinking spinner */
+    .thinking-box {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        background: rgba(123,47,247,0.08);
+        border: 1px solid rgba(123,47,247,0.2);
+        border-radius: 12px;
+        padding: 12px 18px;
+        margin: 8px 0;
+        color: #b0b0d0;
+        font-family: 'Inter', sans-serif;
+        font-size: 0.88rem;
+    }
+    .pulse-dot {
+        width: 8px; height: 8px;
+        background: #7b2ff7;
+        border-radius: 50%;
+        animation: pulse 1.2s ease-in-out infinite;
+    }
+    @keyframes pulse {
+        0%, 100% { opacity: 0.3; transform: scale(0.8); }
+        50% { opacity: 1; transform: scale(1.2); }
+    }
+
+    /* Quick prompts */
+    .quick-btn button {
+        background: rgba(123,47,247,0.1) !important;
+        border: 1px solid rgba(123,47,247,0.3) !important;
+        color: #c0c0ff !important;
+        border-radius: 20px !important;
+        font-family: 'Inter', sans-serif !important;
+        font-size: 0.82rem !important;
+        transition: all 0.3s !important;
+    }
+    .quick-btn button:hover {
+        background: rgba(123,47,247,0.25) !important;
+        border-color: #7b2ff7 !important;
+    }
+
+    /* Agent response stream card */
+    .stream-card {
+        background: rgba(255,255,255,0.03);
+        border-left: 3px solid #7b2ff7;
+        border-radius: 0 12px 12px 0;
+        padding: 12px 18px;
+        margin: 6px 0;
+        font-family: 'Inter', sans-serif;
+    }
+    .stream-agent {
+        font-size: 0.75rem;
+        font-weight: 600;
+        color: #00d2ff;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        margin-bottom: 6px;
+    }
+    .stream-text {
+        color: #d0d0f0;
+        font-size: 0.9rem;
+        line-height: 1.6;
+    }
+
+    /* Input */
+    .stChatInput > div { border-color: rgba(123,47,247,0.3) !important; }
+    .stChatInput input { color: #e0e0f0 !important; font-family: 'Inter', sans-serif !important; }
+
+    .footer-text {
+        text-align: center;
+        color: #606080;
+        font-size: 0.75rem;
+        font-family: 'Inter', sans-serif;
+        margin-top: 30px;
+        padding: 10px;
+    }
+
+    /* Divider */
+    .section-divider {
+        border: 0;
+        height: 1px;
+        background: linear-gradient(90deg, transparent, rgba(123,47,247,0.3), transparent);
+        margin: 20px 0;
+    }
+
+    /* Start Fresh button */
+    button[kind="secondary"] {
+        transition: all 0.3s !important;
+    }
+
+    /* Search bar area */
+    .search-bar-area {
+        background: rgba(255,255,255,0.03);
+        border: 1px solid rgba(123,47,247,0.2);
+        border-radius: 16px;
+        padding: 16px 20px;
+        margin: 10px 0 20px 0;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+# ── Helpers ──────────────────────────────────────────────────────────────────
+AGENT_ICONS = {
+    "FlightAgent": "✈️",
+    "HotelAgent": "🏨",
+    "SightseeingAgent": "🗺️",
+    "TripAdvisorAgent": "⭐",
+    "CostCalculatorAgent": "💰",
+    "ItineraryAgent": "📋",
+    "MagenticManager": "🧠",
+}
+
+
+def get_icon(name: str) -> str:
+    return AGENT_ICONS.get(name, "🤖")
+
+
+def safe_html(text: str) -> str:
+    """Escape user-provided text for safe HTML rendering."""
+    return html_lib.escape(text)
+
+
+def build_workflow(endpoint: str, deployment: str, api_key: str, api_version: str):
+    """Build the multi-agent travel workflow with the given Azure credentials."""
+    client = OpenAIChatCompletionClient(
+        model=deployment,
+        api_key=api_key,
+        api_version=api_version,
+        azure_endpoint=endpoint,
+    )
+
+    flight_agent = Agent(
+        name="FlightAgent",
+        description="Handles flight search and booking",
+        instructions="Search for flights based on user criteria.",
+        client=client,
+        tools=[search_flights],
+    )
+    hotel_agent = Agent(
+        name="HotelAgent",
+        description="Handles hotel search and booking",
+        instructions="Search for hotels based on user criteria for dates availability and price.",
+        client=client,
+        tools=[search_hotels],
+    )
+    sightseeing_agent = Agent(
+        name="SightseeingAgent",
+        description="Handles sightseeing recommendations",
+        instructions="Suggest sightseeing options based on location and date.",
+        client=client,
+        tools=[search_sightseeing],
+    )
+    tripadvisor_agent = Agent(
+        name="TripAdvisorAgent",
+        description="Handles TripAdvisor attraction recommendations",
+        instructions="Suggest top places and activities using TripAdvisor-style travel data.",
+        client=client,
+        tools=[search_tripadvisor],
+    )
+    cost_calculator_agent = Agent(
+        name="CostCalculatorAgent",
+        description="Calculates total cost of the travel plan",
+        instructions="Calculate the approximate total cost of flights, hotels, and activities.",
+        client=client,
+        tools=[calculate_trip_cost],
+    )
+    itinerary_agent = Agent(
+        name="ItineraryAgent",
+        description="Creates a structured day-by-day itinerary with itemized costs",
+        instructions=(
+            "Generate a detailed day-by-day travel itinerary using information from other agents. "
+            "Include a morning, afternoon, and evening plan for each day. "
+            "Add an itemized cost breakdown table at the end with individual costs for flights, hotels, "
+            "each activity/attraction, meals estimate, and local transport estimate. "
+            "Show the grand total at the bottom. Use markdown tables for the cost breakdown."
+        ),
+        client=client,
+        tools=[generate_itinerary],
+    )
+    manager_agent = Agent(
+        name="MagenticManager",
+        description="Orchestrator that coordinates travel planning workflow",
+        instructions=(
+            "Coordinate the team to complete travel planning tasks efficiently and use cost calculator agent to estimate total trip cost. "
+            "Use multiple agents back and forth to refine the travel plan. "
+            "Finally, use the ItineraryAgent to compile a complete day-by-day itinerary with an itemized cost table. "
+            "Create a travel report summarizing all arrangements in tabular format."
+        ),
+        client=client,
+    )
+
+    return MagenticBuilder(
+        participants=[flight_agent, hotel_agent, sightseeing_agent, tripadvisor_agent, cost_calculator_agent, itinerary_agent],
+        manager_agent=manager_agent,
+        intermediate_outputs=True,
+        max_round_count=10,
+        max_stall_count=3,
+        max_reset_count=2,
+    ).build()
+
+
+async def run_workflow(wf, task: str):
+    """Yield (agent_name, text) tuples as each agent responds."""
+    async for event in wf.run(task, stream=True):
+        if hasattr(event, "data") and hasattr(event.data, "agent_response"):
+            text = getattr(event.data.agent_response, "text", None)
+            name = getattr(event.data, "agent_name", None) or "Agent"
+            if text:
+                yield name, text
+
+
+# ── Session state defaults ───────────────────────────────────────────────────
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+if "configured" not in st.session_state:
+    st.session_state.configured = False
+
+# ── Sidebar — Credentials & Agent Team ───────────────────────────────────────
+with st.sidebar:
+    st.markdown("### 🔑 API Configuration")
+
+    with st.expander("Azure OpenAI Settings", expanded=not st.session_state.configured):
+        azure_endpoint = st.text_input(
+            "Endpoint",
+            placeholder="https://your-resource.openai.azure.com/",
+            type="default",
+            help="Your Azure OpenAI resource endpoint URL",
+        )
+        azure_deployment = st.text_input(
+            "Deployment Name",
+            placeholder="gpt-4.1",
+            help="Model deployment name (e.g. gpt-4.1, gpt-4o)",
+        )
+        azure_api_key = st.text_input(
+            "API Key",
+            type="password",
+            help="Azure OpenAI API key",
+        )
+        azure_api_version = st.text_input(
+            "API Version",
+            value="2024-12-01-preview",
+            help="Azure OpenAI API version",
+        )
+
+    with st.expander("Google SerpAPI Settings", expanded=not st.session_state.configured):
+        serp_api_key = st.text_input(
+            "SerpAPI Key",
+            type="password",
+            help="Google SerpAPI key for flights, hotels, sightseeing & TripAdvisor data",
+        )
+
+    # Validate and connect
+    all_filled = all([azure_endpoint, azure_deployment, azure_api_key, serp_api_key])
+
+    if st.button("🔗 Connect", use_container_width=True, disabled=not all_filled):
+        # Inject SERP key into env so tool functions can read it
+        os.environ["SERPAPI_KEY"] = serp_api_key
+        st.session_state.azure_endpoint = azure_endpoint
+        st.session_state.azure_deployment = azure_deployment
+        st.session_state.azure_api_key = azure_api_key
+        st.session_state.azure_api_version = azure_api_version
+        st.session_state.serp_api_key = serp_api_key
+        st.session_state.configured = True
+        st.session_state.messages = []
+        st.rerun()
+
+    # Re-inject SERP key on every rerun so tool functions can access it
+    if st.session_state.configured and "serp_api_key" in st.session_state:
+        os.environ["SERPAPI_KEY"] = st.session_state.serp_api_key
+
+    if st.session_state.configured:
+        st.markdown('<span class="status-connected">● Connected</span>', unsafe_allow_html=True)
+        if st.session_state.messages:
+            if st.button("🔄 Start Fresh", key="sidebar_start_fresh", use_container_width=True):
+                st.session_state.messages = []
+                st.session_state.pop("last_responses", None)
+                st.session_state.pop("pdf_bytes", None)
+                st.rerun()
+    else:
+        st.markdown('<span class="status-disconnected">● Not connected</span>', unsafe_allow_html=True)
+
+    if not all_filled and not st.session_state.configured:
+        st.info("Fill in all fields above and click **Connect** to start planning.")
+
+    st.markdown("---")
+    st.markdown("### 🤖 Agent Team")
+    agents_info = [
+        ("FlightAgent", "Real-time flights via Google Flights"),
+        ("HotelAgent", "Hotels & pricing via Google Hotels"),
+        ("SightseeingAgent", "Attractions via Google Maps"),
+        ("TripAdvisorAgent", "Top places via TripAdvisor"),
+        ("CostCalculatorAgent", "Total trip cost estimator"),
+        ("ItineraryAgent", "Day-by-day itinerary & cost breakdown"),
+        ("MagenticManager", "Orchestrates the full workflow"),
+    ]
+    for name, desc in agents_info:
+        st.markdown(
+            f'<div class="agent-card">'
+            f'<div class="agent-name">{get_icon(name)} {name}</div>'
+            f'<div class="agent-desc">{desc}</div>'
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+
+    st.markdown("---")
+    st.markdown("### ⚙️ Powered by")
+    st.markdown(
+        '<div style="color:#9090b0; font-size:0.82rem; font-family:\'Inter\',sans-serif; line-height:1.8;">'
+        "Microsoft Agent Framework<br>"
+        "Azure OpenAI<br>"
+        "SerpAPI (Google & TripAdvisor)<br>"
+        "Streamlit"
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+# ── Header ───────────────────────────────────────────────────────────────────
+hcol1, hcol2, hcol3 = st.columns([1, 6, 1])
+with hcol1:
+    st.write("")  # spacer
+with hcol2:
+    st.markdown('<div class="hero-title">✈️ Travel Assistant</div>', unsafe_allow_html=True)
+    st.markdown('<div class="hero-sub">AI-powered multi-agent travel planner — enter your API keys in the sidebar to begin</div>', unsafe_allow_html=True)
+with hcol3:
+    st.write("")  # spacer
+    if st.session_state.configured and st.session_state.messages:
+        if st.button("🔄 Start Fresh", key="start_fresh", use_container_width=True):
+            st.session_state.messages = []
+            st.session_state.pop("last_responses", None)
+            st.session_state.pop("pdf_bytes", None)
+            st.rerun()
+
+# ── Guard: must be configured ────────────────────────────────────────────────
+if not st.session_state.configured:
+    st.markdown(
+        '<hr class="section-divider">',
+        unsafe_allow_html=True,
+    )
+    col1, col2, col3 = st.columns([1, 2, 1])
+    with col2:
+        st.markdown(
+            """
+            <div style="text-align:center; padding:40px 20px;">
+                <div style="font-size:3rem; margin-bottom:12px;">🔐</div>
+                <div style="color:#a0a0c0; font-family:'Inter',sans-serif; font-size:1rem; line-height:1.8;">
+                    <strong style="color:#e0e0ff;">Get started in 3 steps:</strong><br>
+                    1. Enter your <strong>Azure OpenAI</strong> endpoint, deployment &amp; key<br>
+                    2. Enter your <strong>Google SerpAPI</strong> key<br>
+                    3. Click <strong>Connect</strong> and start planning!
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    st.stop()
+
+# ── Render chat history ─────────────────────────────────────────────────────
+for msg in st.session_state.messages:
+    if msg["role"] == "user":
+        st.markdown(f'<div class="user-msg">{safe_html(msg["content"])}</div>', unsafe_allow_html=True)
+    else:
+        icon = get_icon(msg.get("agent", ""))
+        agent_name = msg.get("agent", "Assistant")
+        st.markdown(f'<div class="agent-label">{icon} {agent_name}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="bot-msg">{msg["content"]}</div>', unsafe_allow_html=True)
+
+# ── Quick prompts ────────────────────────────────────────────────────────────
+if not st.session_state.messages:
+    st.markdown("<br>", unsafe_allow_html=True)
+    cols = st.columns(3)
+    prompts = [
+        "Plan a budget trip from Delhi to Bali for 01-10 June 2026 with flights, hotels, sightseeing & total cost in INR",
+        "Find the cheapest flights and best-rated hotels from Mumbai to Tokyo, 15-25 July 2026",
+        "Suggest a 5-day Paris itinerary from London with attractions, hotels & estimated cost in GBP",
+    ]
+    for i, p in enumerate(prompts):
+        with cols[i]:
+            st.markdown('<div class="quick-btn">', unsafe_allow_html=True)
+            if st.button(p[:60] + "…" if len(p) > 60 else p, key=f"qp_{i}"):
+                st.session_state["pending_prompt"] = p
+                st.rerun()
+            st.markdown("</div>", unsafe_allow_html=True)
+
+# ── Search / Prompt bar ──────────────────────────────────────────────────────
+st.markdown('<hr class="section-divider">', unsafe_allow_html=True)
+
+# Pre-fill from quick prompt if available
+default_query = st.session_state.pop("pending_prompt", "")
+
+search_col1, search_col2 = st.columns([5, 1])
+with search_col1:
+    user_input = st.text_input(
+        "🔍 Search",
+        value=default_query,
+        placeholder="Where would you like to travel? e.g. Plan a trip from Delhi to Bali, 01-10 June 2026…",
+        label_visibility="collapsed",
+        key="search_query",
+    )
+with search_col2:
+    search_clicked = st.button("🚀 Plan Trip", use_container_width=True, key="plan_btn")
+
+# Auto-trigger when a quick prompt was selected
+if default_query:
+    search_clicked = True
+
+if search_clicked and user_input:
+    # Show user message
+    st.session_state.messages.append({"role": "user", "content": user_input})
+    st.markdown(f'<div class="user-msg">{safe_html(user_input)}</div>', unsafe_allow_html=True)
+
+    # Build workflow with user-provided credentials
+    try:
+        workflow = build_workflow(
+            endpoint=st.session_state.azure_endpoint,
+            deployment=st.session_state.azure_deployment,
+            api_key=st.session_state.azure_api_key,
+            api_version=st.session_state.azure_api_version,
+        )
+    except Exception as exc:
+        st.error(f"Failed to connect to Azure OpenAI: {exc}")
+        st.stop()
+
+    # Thinking indicator
+    thinking = st.empty()
+    thinking.markdown(
+        '<div class="thinking-box">'
+        '<div class="pulse-dot"></div>'
+        "Agents are collaborating on your travel plan…"
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+    # Stream container for live updates
+    stream_container = st.container()
+    responses: list[tuple[str, str]] = []
+
+    async def collect():
+        async for agent_name, text in run_workflow(workflow, user_input):
+            responses.append((agent_name, text))
+
+    asyncio.run(collect())
+    thinking.empty()
+
+    # Render agent responses beautifully
+    for agent_name, text in responses:
+        icon = get_icon(agent_name)
+        st.session_state.messages.append({"role": "assistant", "agent": agent_name, "content": text})
+
+        st.markdown(
+            f'<div class="stream-card">'
+            f'<div class="stream-agent">{icon} {agent_name}</div>'
+            f'<div class="stream-text">{text}</div>'
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+
+    # Store responses for PDF export
+    st.session_state.last_responses = responses
+
+    # Final summary divider
+    if responses:
+        st.markdown('<hr class="section-divider">', unsafe_allow_html=True)
+        st.markdown(
+            '<div style="text-align:center; color:#7b2ff7; font-family:\'Inter\',sans-serif; font-size:0.85rem; font-weight:600;">'
+            f"✅ {len(responses)} agent responses received — scroll up to review the full plan"
+            "</div>",
+            unsafe_allow_html=True,
+        )
+
+# ── PDF Export Button ────────────────────────────────────────────────────────
+if st.session_state.get("last_responses"):
+    st.markdown('<hr class="section-divider">', unsafe_allow_html=True)
+    pdf_col1, pdf_col2, pdf_col3 = st.columns([2, 2, 2])
+    with pdf_col2:
+        if st.button("📄 Generate Itinerary PDF", use_container_width=True, key="gen_pdf_btn"):
+            with st.spinner("Generating PDF…"):
+                pdf_bytes = generate_pdf(st.session_state.last_responses)
+                st.session_state.pdf_bytes = pdf_bytes
+
+    if "pdf_bytes" in st.session_state:
+        with pdf_col2:
+            st.download_button(
+                label="⬇️ Download Itinerary PDF",
+                data=st.session_state.pdf_bytes,
+                file_name="travel_itinerary.pdf",
+                mime="application/pdf",
+                use_container_width=True,
+                key="download_pdf_btn",
+            )
+
+# ── Footer ───────────────────────────────────────────────────────────────────
+st.markdown('<div class="footer-text">Built with Microsoft Agent Framework & Azure OpenAI</div>', unsafe_allow_html=True)

@@ -10,6 +10,7 @@ from agents.hotels import search_hotels
 from agents.sightseeing import search_sightseeing
 from agents.tripadvisor import search_tripadvisor
 from agents.cost_calculator import calculate_trip_cost
+from agents.itinerary_generator import generate_itinerary
 
 
 # Load environment variables
@@ -79,12 +80,27 @@ cost_calculator_agent = Agent(
     tools=[calculate_trip_cost]
 )
 
+itinerary_agent = Agent(
+    name="ItineraryAgent",
+    description="Creates a structured day-by-day itinerary with itemized costs",
+    instructions=(
+        "Generate a detailed day-by-day travel itinerary using information from other agents. "
+        "Include a morning, afternoon, and evening plan for each day. "
+        "Add an itemized cost breakdown table at the end with individual costs for flights, hotels, "
+        "each activity/attraction, meals estimate, and local transport estimate. "
+        "Show the grand total at the bottom."
+    ),
+    client=azure_chat_client,
+    tools=[generate_itinerary]
+)
+
 manager_agent = Agent(
     name="MagenticManager",
     description="Orchestrator that coordinates travel planning workflow",
     instructions=(
         "Coordinate the team to complete travel planning tasks efficiently and use cost calculator agent to estimate total trip cost based on flight, hotel, and activity information"
         "Also use multiple agent back and forth to refine the travel plan and ensure all agents have the necessary information to perform their tasks effectively.the final objective is to save cost and time, "
+        "Finally, use the ItineraryAgent to compile a complete day-by-day itinerary with an itemized cost table. "
         "create a travel report summarizing all arrangements in tabular format."
     ),
     
@@ -99,6 +115,7 @@ workflow = MagenticBuilder(
         sightseeing_agent,
         tripadvisor_agent,
         cost_calculator_agent,
+        itinerary_agent,
     ],
     manager_agent=manager_agent,
     intermediate_outputs=True,

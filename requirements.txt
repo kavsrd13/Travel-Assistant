@@ -1,0 +1,9 @@
+agent-framework
+agent-framework-openai
+agent-framework-orchestrations
+pydantic
+typing-extensions
+python-dotenv
+serpapi
+streamlit
+fpdf2

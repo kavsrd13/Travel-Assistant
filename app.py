@@ -1,7 +1,12 @@
 import os
 import asyncio
 import html as html_lib
+import inspect
 import streamlit as st
+from dotenv import load_dotenv
+
+# Load environment variables
+load_dotenv()
 
 from agent_framework import Agent
 from agent_framework.orchestrations import MagenticBuilder
@@ -341,14 +346,33 @@ def build_workflow(endpoint: str, deployment: str, api_key: str, api_version: st
         client=client,
     )
 
-    return MagenticBuilder(
-        participants=[flight_agent, hotel_agent, sightseeing_agent, tripadvisor_agent, cost_calculator_agent, itinerary_agent],
-        manager_agent=manager_agent,
-        intermediate_outputs=True,
-        max_round_count=10,
-        max_stall_count=3,
-        max_reset_count=2,
-    ).build()
+    participants = [
+        flight_agent,
+        hotel_agent,
+        sightseeing_agent,
+        tripadvisor_agent,
+        cost_calculator_agent,
+        itinerary_agent,
+    ]
+
+    # Keep compatibility across agent-framework versions by only passing
+    # constructor args that exist in the installed MagenticBuilder.
+    supported_params = set(inspect.signature(MagenticBuilder.__init__).parameters.keys())
+    builder_kwargs = {
+        "participants": participants,
+        "manager_agent": manager_agent,
+    }
+    optional_kwargs = {
+        "intermediate_outputs": True,
+        "max_round_count": 10,
+        "max_stall_count": 3,
+        "max_reset_count": 2,
+    }
+    for key, value in optional_kwargs.items():
+        if key in supported_params:
+            builder_kwargs[key] = value
+
+    return MagenticBuilder(**builder_kwargs).build()
 
 
 async def run_workflow(wf, task: str):
@@ -356,7 +380,7 @@ async def run_workflow(wf, task: str):
     async for event in wf.run(task, stream=True):
         if hasattr(event, "data") and hasattr(event.data, "agent_response"):
             text = getattr(event.data.agent_response, "text", None)
-            name = getattr(event.data, "agent_name", None) or "Agent"
+            name = getattr(event.data, "executor_id", getattr(event.data, "agent_name", "Agent"))
             if text:
                 yield name, text
 
@@ -364,64 +388,37 @@ async def run_workflow(wf, task: str):
 # ── Session state defaults ───────────────────────────────────────────────────
 if "messages" not in st.session_state:
     st.session_state.messages = []
+
+# Automatically configure from environment variables
 if "configured" not in st.session_state:
-    st.session_state.configured = False
+    env_endpoint = os.getenv("AZURE_OPENAI_ENDPOINT")
+    env_deployment = os.getenv("AZURE_OPENAI_DEPLOYMENT_NAME")
+    env_api_key = os.getenv("AZURE_OPENAI_API_KEY")
+    env_serp_key = os.getenv("SERPAPI_KEY")
+    env_api_version = os.getenv("AZURE_OPENAI_API_VERSION", "2024-12-01-preview")
+
+    if all([env_endpoint, env_deployment, env_api_key, env_serp_key]):
+        st.session_state.azure_endpoint = env_endpoint
+        st.session_state.azure_deployment = env_deployment
+        st.session_state.azure_api_key = env_api_key
+        st.session_state.serp_api_key = env_serp_key
+        st.session_state.azure_api_version = env_api_version
+        st.session_state.configured = True
+        os.environ["SERPAPI_KEY"] = env_serp_key
+    else:
+        st.session_state.configured = False
 
 # ── Sidebar — Credentials & Agent Team ───────────────────────────────────────
 with st.sidebar:
-    st.markdown("### 🔑 API Configuration")
-
-    with st.expander("Azure OpenAI Settings", expanded=not st.session_state.configured):
-        azure_endpoint = st.text_input(
-            "Endpoint",
-            placeholder="https://your-resource.openai.azure.com/",
-            type="default",
-            help="Your Azure OpenAI resource endpoint URL",
-        )
-        azure_deployment = st.text_input(
-            "Deployment Name",
-            placeholder="gpt-4.1",
-            help="Model deployment name (e.g. gpt-4.1, gpt-4o)",
-        )
-        azure_api_key = st.text_input(
-            "API Key",
-            type="password",
-            help="Azure OpenAI API key",
-        )
-        azure_api_version = st.text_input(
-            "API Version",
-            value="2024-12-01-preview",
-            help="Azure OpenAI API version",
-        )
-
-    with st.expander("Google SerpAPI Settings", expanded=not st.session_state.configured):
-        serp_api_key = st.text_input(
-            "SerpAPI Key",
-            type="password",
-            help="Google SerpAPI key for flights, hotels, sightseeing & TripAdvisor data",
-        )
-
-    # Validate and connect
-    all_filled = all([azure_endpoint, azure_deployment, azure_api_key, serp_api_key])
-
-    if st.button("🔗 Connect", use_container_width=True, disabled=not all_filled):
-        # Inject SERP key into env so tool functions can read it
-        os.environ["SERPAPI_KEY"] = serp_api_key
-        st.session_state.azure_endpoint = azure_endpoint
-        st.session_state.azure_deployment = azure_deployment
-        st.session_state.azure_api_key = azure_api_key
-        st.session_state.azure_api_version = azure_api_version
-        st.session_state.serp_api_key = serp_api_key
-        st.session_state.configured = True
-        st.session_state.messages = []
-        st.rerun()
-
-    # Re-inject SERP key on every rerun so tool functions can access it
-    if st.session_state.configured and "serp_api_key" in st.session_state:
-        os.environ["SERPAPI_KEY"] = st.session_state.serp_api_key
+    st.markdown("### 🔑 System Status")
 
     if st.session_state.configured:
+        # Re-inject SERP key on every rerun so tool functions can access it
+        os.environ["SERPAPI_KEY"] = st.session_state.serp_api_key
+        
         st.markdown('<span class="status-connected">● Connected</span>', unsafe_allow_html=True)
+        st.caption(f"Model: {st.session_state.azure_deployment}")
+        
         if st.session_state.messages:
             if st.button("🔄 Start Fresh", key="sidebar_start_fresh", use_container_width=True):
                 st.session_state.messages = []
@@ -429,10 +426,8 @@ with st.sidebar:
                 st.session_state.pop("pdf_bytes", None)
                 st.rerun()
     else:
-        st.markdown('<span class="status-disconnected">● Not connected</span>', unsafe_allow_html=True)
-
-    if not all_filled and not st.session_state.configured:
-        st.info("Fill in all fields above and click **Connect** to start planning.")
+        st.markdown('<span class="status-disconnected">● Configuration Missing</span>', unsafe_allow_html=True)
+        st.error("Please ensure your `.env` file contains all required Azure OpenAI and SerpAPI credentials.")
 
     st.markdown("---")
     st.markdown("### 🤖 Agent Team")
@@ -472,7 +467,7 @@ with hcol1:
     st.write("")  # spacer
 with hcol2:
     st.markdown('<div class="hero-title">✈️ Travel Assistant</div>', unsafe_allow_html=True)
-    st.markdown('<div class="hero-sub">AI-powered multi-agent travel planner — enter your API keys in the sidebar to begin</div>', unsafe_allow_html=True)
+    st.markdown('<div class="hero-sub">AI-powered multi-agent travel planner — powered by Azure OpenAI & SerpAPI</div>', unsafe_allow_html=True)
 with hcol3:
     st.write("")  # spacer
     if st.session_state.configured and st.session_state.messages:
@@ -493,12 +488,16 @@ if not st.session_state.configured:
         st.markdown(
             """
             <div style="text-align:center; padding:40px 20px;">
-                <div style="font-size:3rem; margin-bottom:12px;">🔐</div>
+                <div style="font-size:3rem; margin-bottom:12px;">�</div>
                 <div style="color:#a0a0c0; font-family:'Inter',sans-serif; font-size:1rem; line-height:1.8;">
-                    <strong style="color:#e0e0ff;">Get started in 3 steps:</strong><br>
-                    1. Enter your <strong>Azure OpenAI</strong> endpoint, deployment &amp; key<br>
-                    2. Enter your <strong>Google SerpAPI</strong> key<br>
-                    3. Click <strong>Connect</strong> and start planning!
+                    <strong style="color:#e0e0ff;">Environment Configuration Missing</strong><br>
+                    Please ensure your <code>.env</code> file in the <code>Travel-Assistant</code> folder contains the following:<br>
+                    <div style="text-align:left; background:rgba(0,0,0,0.2); padding:15px; border-radius:8px; margin-top:15px; font-family:monospace; font-size:0.85rem;">
+                        AZURE_OPENAI_ENDPOINT=...<br>
+                        AZURE_OPENAI_DEPLOYMENT_NAME=...<br>
+                        AZURE_OPENAI_API_KEY=...<br>
+                        SERPAPI_KEY=...
+                    </div>
                 </div>
             </div>
             """,
@@ -582,29 +581,77 @@ if search_clicked and user_input:
         unsafe_allow_html=True,
     )
 
-    # Stream container for live updates
-    stream_container = st.container()
+    st.markdown('<h4 style="color:#e0e0ff; font-family:\'Inter\',sans-serif; margin-top:20px;">🤖 Agent Collaboration</h4>', unsafe_allow_html=True)
+    grid_col1, grid_col2, grid_col3 = st.columns(3)
+    grid_col4, grid_col5, grid_col6 = st.columns(3)
+    
+    agent_placeholders = {
+        "FlightAgent": grid_col1.empty(),
+        "HotelAgent": grid_col2.empty(),
+        "SightseeingAgent": grid_col3.empty(),
+        "TripAdvisorAgent": grid_col4.empty(),
+        "CostCalculatorAgent": grid_col5.empty(),
+    }
+    
+    # Initialize placeholders with "waiting" state
+    for name, ph in agent_placeholders.items():
+        icon = get_icon(name)
+        ph.markdown(
+            f'<div class="agent-card" style="height: 250px; opacity: 0.6; display: flex; flex-direction: column; justify-content: center; align-items: center;">'
+            f'<div style="font-size: 2.5rem; margin-bottom: 10px;">{icon}</div>'
+            f'<div class="agent-name" style="color: #9090b0;">{name}</div>'
+            f'<div style="font-size: 0.8rem; color: #606080;">Waiting...</div>'
+            f'</div>',
+            unsafe_allow_html=True
+        )
+
+    st.markdown('<h4 style="color:#00d2ff; font-family:\'Inter\',sans-serif; margin-top:30px;">🗺️ Final Plan</h4>', unsafe_allow_html=True)
+    main_window = st.container()
+
     responses: list[tuple[str, str]] = []
+    agent_texts = {name: "" for name in agent_placeholders.keys()}
 
     async def collect():
         async for agent_name, text in run_workflow(workflow, user_input):
             responses.append((agent_name, text))
+            st.session_state.messages.append({"role": "assistant", "agent": agent_name, "content": text})
 
-    asyncio.run(collect())
+            if agent_name in agent_placeholders:
+                if agent_texts[agent_name]:
+                    agent_texts[agent_name] += "\n\n---\n\n"
+                agent_texts[agent_name] += text
+                
+                icon = get_icon(agent_name)
+                formatted_html = (
+                    f'<div class="agent-card" style="height: 250px; overflow-y: auto; border-color: rgba(0,210,255,0.6); box-shadow: 0 0 15px rgba(0,210,255,0.15);">'
+                    f'<div class="agent-name" style="color: #00d2ff; position: sticky; top: 0; background: #1f1b40; padding-bottom: 8px; border-bottom: 1px solid rgba(0,210,255,0.2); z-index: 10; margin-bottom: 10px;">'
+                    f'{icon} {agent_name} <span style="font-size: 0.7rem; color: #00c853; float: right; margin-top: 4px;">● Active</span></div>'
+                    f'<div class="stream-text" style="font-size: 0.85rem;">\n\n{agent_texts[agent_name]}\n\n</div>'
+                    f'</div>'
+                )
+                agent_placeholders[agent_name].markdown(formatted_html, unsafe_allow_html=True)
+            else:
+                with main_window:
+                    icon = get_icon(agent_name)
+                    st.markdown(
+                        f'<div class="stream-card" style="border-left-color: #00d2ff; background: rgba(0,210,255,0.05); margin-top: 15px;">'
+                        f'<div class="stream-agent" style="font-size: 1rem; color: #00d2ff;">{icon} {agent_name}</div>'
+                        f'<div class="stream-text" style="font-size: 1.05rem; color: #ffffff;">\n\n{text}\n\n</div>'
+                        f"</div>",
+                        unsafe_allow_html=True,
+                    )
+
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_closed():
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        
+    loop.run_until_complete(collect())
     thinking.empty()
-
-    # Render agent responses beautifully
-    for agent_name, text in responses:
-        icon = get_icon(agent_name)
-        st.session_state.messages.append({"role": "assistant", "agent": agent_name, "content": text})
-
-        st.markdown(
-            f'<div class="stream-card">'
-            f'<div class="stream-agent">{icon} {agent_name}</div>'
-            f'<div class="stream-text">{text}</div>'
-            f"</div>",
-            unsafe_allow_html=True,
-        )
 
     # Store responses for PDF export
     st.session_state.last_responses = responses

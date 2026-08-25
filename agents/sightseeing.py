@@ -21,4 +21,4 @@ def search_sightseeing(
         results = client.search(params)
         return results.get("local_results", [])
     except Exception as e:
-        return [{"error": str(e)}]
+        return [{"error": str(e), "hint": "Check the location name is correctly spelled."}]

@@ -1,6 +1,8 @@
 import io
 import re
+from datetime import datetime
 from fpdf import FPDF
+from fpdf.errors import FPDFException
 
 
 class ItineraryPDF(FPDF):
@@ -10,13 +12,20 @@ class ItineraryPDF(FPDF):
         super().__init__()
         self._doc_title = title
 
+    @property
+    def _content_width(self) -> float:
+        return self.w - self.l_margin - self.r_margin
+
     def header(self):
+        self.set_fill_color(246, 248, 255)
+        self.rect(0, 0, self.w, 22, style="F")
         self.set_font("Helvetica", "B", 18)
-        self.set_text_color(75, 0, 130)
-        self.cell(0, 12, self._doc_title, new_x="LMARGIN", new_y="NEXT", align="C")
-        self.set_draw_color(123, 47, 247)
+        self.set_text_color(44, 62, 80)
+        self.set_y(8)
+        self.cell(0, 9, self._doc_title, new_x="LMARGIN", new_y="NEXT", align="C")
+        self.set_draw_color(106, 90, 205)
         self.set_line_width(0.8)
-        self.line(10, self.get_y(), 200, self.get_y())
+        self.line(self.l_margin, self.get_y() + 1, self.w - self.r_margin, self.get_y() + 1)
         self.ln(6)
 
     def footer(self):
@@ -59,6 +68,41 @@ def _clean_text(text: str) -> str:
     return text
 
 
+def _wrap_long_tokens(text: str, token_len: int = 45) -> str:
+    """Insert soft breaks in long non-space runs to keep FPDF line-break logic stable."""
+    if not text:
+        return text
+
+    def _split(match: re.Match[str]) -> str:
+        token = match.group(0)
+        return " ".join(token[i:i + token_len] for i in range(0, len(token), token_len))
+
+    return re.sub(r"\S{%d,}" % (token_len + 1), _split, text)
+
+
+def _safe_multi_cell(pdf: FPDF, text: str, h: float = 6):
+    """Render text safely even when cursor/margins would otherwise break multi_cell."""
+    cleaned = _wrap_long_tokens(_clean_text(text).strip())
+    if not cleaned:
+        return
+
+    max_w = pdf.w - pdf.l_margin - pdf.r_margin
+    if max_w <= 2:
+        max_w = 50
+
+    # Keep cursor in a sane position before width-based rendering.
+    if pdf.get_x() > (pdf.w - pdf.r_margin - 2):
+        pdf.set_x(pdf.l_margin)
+
+    try:
+        pdf.multi_cell(max_w, h, cleaned)
+    except FPDFException:
+        # Last-resort fallback: emit chunks line-by-line.
+        for para in cleaned.splitlines() or [cleaned]:
+            pdf.set_x(pdf.l_margin)
+            pdf.multi_cell(max_w, h, para)
+
+
 def _try_parse_table(line: str):
     """Return list of cell values if `line` looks like a markdown table row, else None."""
     stripped = line.strip()
@@ -81,17 +125,22 @@ def generate_pdf(agent_responses: list[tuple[str, str]]) -> bytes:
     pdf.add_page()
     pdf.set_auto_page_break(auto=True, margin=20)
 
+    pdf.set_font("Helvetica", "", 9)
+    pdf.set_text_color(95, 95, 95)
+    pdf.cell(0, 6, f"Generated on {datetime.now().strftime('%d %b %Y, %I:%M %p')}", new_x="LMARGIN", new_y="NEXT", align="R")
+    pdf.ln(2)
+
     for agent_name, raw_text in agent_responses:
         text = _clean_text(raw_text)
 
         # Agent heading
-        pdf.set_font("Helvetica", "B", 13)
-        pdf.set_text_color(123, 47, 247)
-        pdf.cell(0, 9, agent_name, new_x="LMARGIN", new_y="NEXT")
-        pdf.set_draw_color(200, 200, 220)
-        pdf.set_line_width(0.3)
-        pdf.line(10, pdf.get_y(), 200, pdf.get_y())
-        pdf.ln(3)
+        pdf.set_fill_color(232, 240, 255)
+        pdf.set_draw_color(199, 214, 255)
+        pdf.rect(pdf.l_margin, pdf.get_y(), pdf._content_width, 9, style="DF")
+        pdf.set_font("Helvetica", "B", 12)
+        pdf.set_text_color(44, 62, 80)
+        pdf.cell(pdf._content_width, 9, f"  {agent_name}", new_x="LMARGIN", new_y="NEXT")
+        pdf.ln(2)
 
         # Process lines — detect tables vs plain text
         lines = text.split("\n")
@@ -119,15 +168,17 @@ def generate_pdf(agent_responses: list[tuple[str, str]]) -> bytes:
             if stripped.startswith("#"):
                 heading_text = stripped.lstrip("#").strip()
                 pdf.set_font("Helvetica", "B", 11)
-                pdf.set_text_color(50, 50, 80)
-                pdf.multi_cell(0, 7, heading_text)
+                pdf.set_text_color(65, 72, 104)
+                _safe_multi_cell(pdf, heading_text, h=7)
                 pdf.ln(2)
                 continue
 
             # Normal text
             pdf.set_font("Helvetica", "", 10)
-            pdf.set_text_color(40, 40, 40)
-            pdf.multi_cell(0, 6, stripped)
+            pdf.set_text_color(36, 36, 36)
+            if stripped.startswith(("- ", "* ")):
+                stripped = f"- {stripped[2:].strip()}"
+            _safe_multi_cell(pdf, stripped, h=6)
 
         # Flush remaining table
         if table_buffer:
@@ -148,6 +199,8 @@ def _render_table(pdf: FPDF, rows: list[list[str]]):
     num_cols = max(len(r) for r in rows)
     usable_w = pdf.w - pdf.l_margin - pdf.r_margin
     col_w = usable_w / num_cols if num_cols else usable_w
+    if col_w < 22:
+        col_w = 22
 
     for i, row in enumerate(rows):
         # Pad row if needed
@@ -159,7 +212,7 @@ def _render_table(pdf: FPDF, rows: list[list[str]]):
         if i == 0:
             # Header row
             pdf.set_font("Helvetica", "B", 9)
-            pdf.set_fill_color(123, 47, 247)
+            pdf.set_fill_color(72, 98, 160)
             pdf.set_text_color(255, 255, 255)
             for cell in row:
                 pdf.cell(col_w, 7, cell[:40], border=1, fill=True, align="C")
@@ -169,7 +222,7 @@ def _render_table(pdf: FPDF, rows: list[list[str]]):
             pdf.set_text_color(40, 40, 40)
             fill = i % 2 == 0
             if fill:
-                pdf.set_fill_color(245, 243, 255)
+                pdf.set_fill_color(247, 250, 255)
             for cell in row:
                 pdf.cell(col_w, 7, cell[:40], border=1, fill=fill)
             pdf.ln()

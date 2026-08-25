@@ -24,6 +24,9 @@ def search_hotels(
     try:
         client = serpapi.Client(api_key=api_key)
         results = client.search(params)
-        return results.get("properties", [])
+        properties = results.get("properties", [])
+        if not properties:
+            return [{"info": "No hotels found. Try a different location or date range."}]
+        return properties
     except Exception as e:
-        return [{"error": str(e)}]
+        return [{"error": str(e), "hint": "Check that check_in_date and check_out_date are in YYYY-MM-DD format and are future dates."}]

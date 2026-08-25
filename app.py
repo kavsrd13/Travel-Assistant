@@ -279,12 +279,17 @@ def safe_html(text: str) -> str:
 
 def build_workflow(endpoint: str, deployment: str, api_key: str, api_version: str):
     """Build the multi-agent travel workflow with the given Azure credentials."""
-    client = OpenAIChatCompletionClient(
-        model=deployment,
-        api_key=api_key,
-        api_version=api_version,
-        azure_endpoint=endpoint,
-    )
+    client_kwargs = {
+        "model": deployment,
+        "api_key": api_key,
+    }
+    if endpoint.rstrip("/").endswith("/openai/v1"):
+        client_kwargs["base_url"] = endpoint
+    else:
+        client_kwargs["azure_endpoint"] = endpoint
+        client_kwargs["api_version"] = api_version
+
+    client = OpenAIChatCompletionClient(**client_kwargs)
 
     flight_agent = Agent(
         name="FlightAgent",
@@ -581,65 +586,71 @@ if search_clicked and user_input:
         unsafe_allow_html=True,
     )
 
-    st.markdown('<h4 style="color:#e0e0ff; font-family:\'Inter\',sans-serif; margin-top:20px;">🤖 Agent Collaboration</h4>', unsafe_allow_html=True)
-    grid_col1, grid_col2, grid_col3 = st.columns(3)
-    grid_col4, grid_col5, grid_col6 = st.columns(3)
-    
-    agent_placeholders = {
-        "FlightAgent": grid_col1.empty(),
-        "HotelAgent": grid_col2.empty(),
-        "SightseeingAgent": grid_col3.empty(),
-        "TripAdvisorAgent": grid_col4.empty(),
-        "CostCalculatorAgent": grid_col5.empty(),
-    }
-    
-    # Initialize placeholders with "waiting" state
-    for name, ph in agent_placeholders.items():
-        icon = get_icon(name)
-        ph.markdown(
-            f'<div class="agent-card" style="height: 250px; opacity: 0.6; display: flex; flex-direction: column; justify-content: center; align-items: center;">'
-            f'<div style="font-size: 2.5rem; margin-bottom: 10px;">{icon}</div>'
-            f'<div class="agent-name" style="color: #9090b0;">{name}</div>'
-            f'<div style="font-size: 0.8rem; color: #606080;">Waiting...</div>'
-            f'</div>',
-            unsafe_allow_html=True
-        )
-
-    st.markdown('<h4 style="color:#00d2ff; font-family:\'Inter\',sans-serif; margin-top:30px;">🗺️ Final Plan</h4>', unsafe_allow_html=True)
-    main_window = st.container()
-
+    results_container = st.empty()
     responses: list[tuple[str, str]] = []
-    agent_texts = {name: "" for name in agent_placeholders.keys()}
+    agent_texts: dict[str, str] = {}
+    agent_order: list[str] = []
+
+    _COLORS = {
+        "FlightAgent": "#00d2ff", "HotelAgent": "#7b2ff7",
+        "SightseeingAgent": "#00c853", "TripAdvisorAgent": "#ff6b6b",
+        "CostCalculatorAgent": "#ffab40", "ItineraryAgent": "#e040fb",
+        "MagenticManager": "#40c4ff",
+    }
+
+    def _build_live_html() -> str:
+        parts: list[str] = ['<div style="font-family:\'Inter\',sans-serif;">']
+        for name in agent_order[:-1]:
+            clr = _COLORS.get(name, "#7b2ff7")
+            ico = get_icon(name)
+            snippet = agent_texts[name][:500]
+            if len(agent_texts[name]) > 500:
+                snippet += "…"
+            snippet = snippet.replace("<", "&lt;").replace(">", "&gt;")
+            parts.append(
+                f'<details style="background:rgba(255,255,255,0.03);border:1px solid {clr}44;'
+                f'border-radius:12px;padding:10px 16px;margin-bottom:8px;">'
+                f'<summary style="color:{clr};font-weight:600;font-size:0.88rem;list-style:none;'
+                f'display:flex;align-items:center;gap:8px;cursor:pointer;">'
+                f'<span style="font-size:1.1rem;">{ico}</span>{name}'
+                f'<span style="margin-left:auto;color:#00c853;font-size:0.75rem;font-weight:700;">✓ Done</span>'
+                f'</summary>'
+                f'<div style="color:#b0b0c8;font-size:0.83rem;margin-top:8px;line-height:1.6;">{snippet}</div>'
+                f'</details>'
+            )
+        if agent_order:
+            cur = agent_order[-1]
+            clr = _COLORS.get(cur, "#7b2ff7")
+            ico = get_icon(cur)
+            live_text = agent_texts[cur].replace("<", "&lt;").replace(">", "&gt;")
+            parts.append(
+                f'<div style="background:rgba(255,255,255,0.04);border:2px solid {clr};border-radius:18px;'
+                f'padding:28px;box-shadow:0 0 40px {clr}18;margin-top:8px;">'
+                f'<div style="display:flex;align-items:center;gap:14px;margin-bottom:18px;'
+                f'padding-bottom:14px;border-bottom:1px solid {clr}33;">'
+                f'<span style="font-size:2.2rem;">{ico}</span>'
+                f'<div><div style="color:{clr};font-size:1.15rem;font-weight:700;">{cur}</div>'
+                f'<div style="color:#707080;font-size:0.78rem;">Analyzing…</div></div>'
+                f'<div style="margin-left:auto;background:{clr}22;border:1px solid {clr}66;'
+                f'border-radius:20px;padding:4px 14px;color:{clr};font-size:0.78rem;font-weight:700;">● LIVE</div>'
+                f'</div>'
+                f'<div style="color:#e0e0f0;font-size:0.95rem;line-height:1.8;white-space:pre-wrap;">{live_text}</div>'
+                f'</div>'
+            )
+        parts.append('</div>')
+        return "".join(parts)
 
     async def collect():
         async for agent_name, text in run_workflow(workflow, user_input):
             responses.append((agent_name, text))
             st.session_state.messages.append({"role": "assistant", "agent": agent_name, "content": text})
-
-            if agent_name in agent_placeholders:
-                if agent_texts[agent_name]:
-                    agent_texts[agent_name] += "\n\n---\n\n"
-                agent_texts[agent_name] += text
-                
-                icon = get_icon(agent_name)
-                formatted_html = (
-                    f'<div class="agent-card" style="height: 250px; overflow-y: auto; border-color: rgba(0,210,255,0.6); box-shadow: 0 0 15px rgba(0,210,255,0.15);">'
-                    f'<div class="agent-name" style="color: #00d2ff; position: sticky; top: 0; background: #1f1b40; padding-bottom: 8px; border-bottom: 1px solid rgba(0,210,255,0.2); z-index: 10; margin-bottom: 10px;">'
-                    f'{icon} {agent_name} <span style="font-size: 0.7rem; color: #00c853; float: right; margin-top: 4px;">● Active</span></div>'
-                    f'<div class="stream-text" style="font-size: 0.85rem;">\n\n{agent_texts[agent_name]}\n\n</div>'
-                    f'</div>'
-                )
-                agent_placeholders[agent_name].markdown(formatted_html, unsafe_allow_html=True)
+            if agent_name not in agent_texts:
+                agent_texts[agent_name] = ""
+                agent_order.append(agent_name)
             else:
-                with main_window:
-                    icon = get_icon(agent_name)
-                    st.markdown(
-                        f'<div class="stream-card" style="border-left-color: #00d2ff; background: rgba(0,210,255,0.05); margin-top: 15px;">'
-                        f'<div class="stream-agent" style="font-size: 1rem; color: #00d2ff;">{icon} {agent_name}</div>'
-                        f'<div class="stream-text" style="font-size: 1.05rem; color: #ffffff;">\n\n{text}\n\n</div>'
-                        f"</div>",
-                        unsafe_allow_html=True,
-                    )
+                agent_texts[agent_name] += "\n\n"
+            agent_texts[agent_name] += text
+            results_container.markdown(_build_live_html(), unsafe_allow_html=True)
 
     try:
         loop = asyncio.get_event_loop()
@@ -649,9 +660,45 @@ if search_clicked and user_input:
     except RuntimeError:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
-        
+
     loop.run_until_complete(collect())
     thinking.empty()
+    results_container.empty()
+
+    # ── Final structured layout ──────────────────────────────────────────────
+    _FINAL_AGENTS = {"ItineraryAgent", "MagenticManager"}
+    specialist_names = [n for n in agent_order if n not in _FINAL_AGENTS]
+    final_names = [n for n in agent_order if n in _FINAL_AGENTS]
+
+    if specialist_names:
+        st.markdown(
+            '<div style="color:#606070;font-family:\'Inter\',sans-serif;font-size:0.75rem;'
+            'font-weight:700;letter-spacing:1.8px;text-transform:uppercase;margin:28px 0 10px;">'
+            '◈ AGENT REPORTS</div>',
+            unsafe_allow_html=True,
+        )
+        for name in specialist_names:
+            clr = _COLORS.get(name, "#7b2ff7")
+            ico = get_icon(name)
+            with st.expander(f"{ico}  {name}", expanded=False):
+                st.markdown(agent_texts[name])
+
+    for name in final_names:
+        clr = _COLORS.get(name, "#40c4ff")
+        ico = get_icon(name)
+        st.markdown(
+            f'<div style="margin-top:32px;background:rgba(255,255,255,0.03);'
+            f'border:1px solid {clr}44;border-radius:20px;padding:32px 36px;">'
+            f'<div style="display:flex;align-items:center;gap:14px;margin-bottom:22px;'
+            f'padding-bottom:16px;border-bottom:1px solid {clr}33;">'
+            f'<span style="font-size:2.4rem;">{ico}</span>'
+            f'<div><div style="color:{clr};font-family:\'Inter\',sans-serif;font-size:1.35rem;font-weight:700;">'
+            f'Your Complete Travel Plan</div>'
+            f'<div style="color:#707080;font-size:0.82rem;">Compiled by {name}</div></div>'
+            f'</div></div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown(agent_texts[name])
 
     # Store responses for PDF export
     st.session_state.last_responses = responses

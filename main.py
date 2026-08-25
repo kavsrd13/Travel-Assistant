@@ -21,20 +21,18 @@ DEPLOYMENT_NAME = os.getenv("AZURE_OPENAI_DEPLOYMENT_NAME")
 API_KEY = os.getenv("AZURE_OPENAI_API_KEY")
 API_VERSION = os.getenv("AZURE_OPENAI_API_VERSION", "2024-12-01-preview")
 
-if not ENDPOINT:
-    raise ValueError("AZURE_OPENAI_ENDPOINT is missing in .env")
-if not DEPLOYMENT_NAME:
-    raise ValueError("AZURE_OPENAI_DEPLOYMENT_NAME is missing in .env")
-if not API_KEY:
-    raise ValueError("AZURE_OPENAI_API_KEY is missing in .env")
 
-# Create Azure OpenAI chat client
-azure_chat_client = OpenAIChatCompletionClient(
-    model=DEPLOYMENT_NAME,
-    api_key=API_KEY,
-    api_version=API_VERSION,
-    azure_endpoint=ENDPOINT,
-)
+client_kwargs = {
+    "model": DEPLOYMENT_NAME,
+    "api_key": API_KEY,
+}
+if ENDPOINT.rstrip("/").endswith("/openai/v1"):
+    client_kwargs["base_url"] = ENDPOINT
+else:
+    client_kwargs["azure_endpoint"] = ENDPOINT
+    client_kwargs["api_version"] = API_VERSION
+
+azure_chat_client = OpenAIChatCompletionClient(**client_kwargs)
 
 # Create participant agents
 flight_agent = Agent(

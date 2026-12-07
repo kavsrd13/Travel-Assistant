@@ -9,15 +9,19 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from agent_framework import Agent
+from agent_framework.openai import OpenAIChatCompletionClient
 from agent_framework.orchestrations import MagenticBuilder
-from agent_framework_openai import OpenAIChatCompletionClient
+from agent_middleware import TokenUsageMiddleware, ToolAuditMiddleware
 from agents.flightsearch import search_flights
 from agents.hotels import search_hotels
 from agents.sightseeing import search_sightseeing
 from agents.tripadvisor import search_tripadvisor
 from agents.cost_calculator import calculate_trip_cost
 from agents.itinerary_generator import generate_itinerary
+from observability import configure_observability
 from pdf_export import generate_pdf
+from telemetry_store import finish_run, start_run
+from workflow_stream import stream_agent_messages
 
 # ── Page config ──────────────────────────────────────────────────────────────
 st.set_page_config(
@@ -26,6 +30,7 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+configure_observability()
 
 # ── Custom CSS ───────────────────────────────────────────────────────────────
 st.markdown("""
@@ -277,7 +282,13 @@ def safe_html(text: str) -> str:
     return html_lib.escape(text)
 
 
-def build_workflow(endpoint: str, deployment: str, api_key: str, api_version: str):
+def build_workflow(
+    endpoint: str,
+    deployment: str,
+    api_key: str,
+    api_version: str,
+    run_id: str,
+):
     """Build the multi-agent travel workflow with the given Azure credentials."""
     client_kwargs = {
         "model": deployment,
@@ -291,42 +302,52 @@ def build_workflow(endpoint: str, deployment: str, api_key: str, api_version: st
 
     client = OpenAIChatCompletionClient(**client_kwargs)
 
-    flight_agent = Agent(
+    def create_agent(**kwargs):
+        agent_name = kwargs["name"]
+        return Agent(
+            **kwargs,
+            middleware=[
+                ToolAuditMiddleware(run_id=run_id, agent_name=agent_name),
+                TokenUsageMiddleware(run_id=run_id, agent_name=agent_name),
+            ],
+        )
+
+    flight_agent = create_agent(
         name="FlightAgent",
         description="Handles flight search and booking",
         instructions="Search for flights based on user criteria.",
         client=client,
         tools=[search_flights],
     )
-    hotel_agent = Agent(
+    hotel_agent = create_agent(
         name="HotelAgent",
         description="Handles hotel search and booking",
         instructions="Search for hotels based on user criteria for dates availability and price.",
         client=client,
         tools=[search_hotels],
     )
-    sightseeing_agent = Agent(
+    sightseeing_agent = create_agent(
         name="SightseeingAgent",
         description="Handles sightseeing recommendations",
         instructions="Suggest sightseeing options based on location and date.",
         client=client,
         tools=[search_sightseeing],
     )
-    tripadvisor_agent = Agent(
+    tripadvisor_agent = create_agent(
         name="TripAdvisorAgent",
         description="Handles TripAdvisor attraction recommendations",
         instructions="Suggest top places and activities using TripAdvisor-style travel data.",
         client=client,
         tools=[search_tripadvisor],
     )
-    cost_calculator_agent = Agent(
+    cost_calculator_agent = create_agent(
         name="CostCalculatorAgent",
         description="Calculates total cost of the travel plan",
         instructions="Calculate the approximate total cost of flights, hotels, and activities.",
         client=client,
         tools=[calculate_trip_cost],
     )
-    itinerary_agent = Agent(
+    itinerary_agent = create_agent(
         name="ItineraryAgent",
         description="Creates a structured day-by-day itinerary with itemized costs",
         instructions=(
@@ -339,7 +360,7 @@ def build_workflow(endpoint: str, deployment: str, api_key: str, api_version: st
         client=client,
         tools=[generate_itinerary],
     )
-    manager_agent = Agent(
+    manager_agent = create_agent(
         name="MagenticManager",
         description="Orchestrator that coordinates travel planning workflow",
         instructions=(
@@ -368,6 +389,7 @@ def build_workflow(endpoint: str, deployment: str, api_key: str, api_version: st
         "manager_agent": manager_agent,
     }
     optional_kwargs = {
+        "intermediate_output_from": participants,
         "intermediate_outputs": True,
         "max_round_count": 10,
         "max_stall_count": 3,
@@ -378,16 +400,6 @@ def build_workflow(endpoint: str, deployment: str, api_key: str, api_version: st
             builder_kwargs[key] = value
 
     return MagenticBuilder(**builder_kwargs).build()
-
-
-async def run_workflow(wf, task: str):
-    """Yield (agent_name, text) tuples as each agent responds."""
-    async for event in wf.run(task, stream=True):
-        if hasattr(event, "data") and hasattr(event.data, "agent_response"):
-            text = getattr(event.data.agent_response, "text", None)
-            name = getattr(event.data, "executor_id", getattr(event.data, "agent_name", "Agent"))
-            if text:
-                yield name, text
 
 
 # ── Session state defaults ───────────────────────────────────────────────────
@@ -564,6 +576,8 @@ if search_clicked and user_input:
     st.session_state.messages.append({"role": "user", "content": user_input})
     st.markdown(f'<div class="user-msg">{safe_html(user_input)}</div>', unsafe_allow_html=True)
 
+    run_id = start_run(user_input, st.session_state.azure_deployment)
+
     # Build workflow with user-provided credentials
     try:
         workflow = build_workflow(
@@ -571,8 +585,10 @@ if search_clicked and user_input:
             deployment=st.session_state.azure_deployment,
             api_key=st.session_state.azure_api_key,
             api_version=st.session_state.azure_api_version,
+            run_id=run_id,
         )
     except Exception as exc:
+        finish_run(run_id, "failed", type(exc).__name__)
         st.error(f"Failed to connect to Azure OpenAI: {exc}")
         st.stop()
 
@@ -641,7 +657,7 @@ if search_clicked and user_input:
         return "".join(parts)
 
     async def collect():
-        async for agent_name, text in run_workflow(workflow, user_input):
+        async for agent_name, text in stream_agent_messages(workflow, user_input, run_id):
             responses.append((agent_name, text))
             st.session_state.messages.append({"role": "assistant", "agent": agent_name, "content": text})
             if agent_name not in agent_texts:
@@ -661,7 +677,15 @@ if search_clicked and user_input:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
 
-    loop.run_until_complete(collect())
+    try:
+        loop.run_until_complete(collect())
+    except Exception as exc:
+        finish_run(run_id, "failed", type(exc).__name__)
+        thinking.empty()
+        st.error("The travel-planning run failed. See the admin dashboard for its run ID and error type.")
+        raise
+    else:
+        finish_run(run_id, "completed")
     thinking.empty()
     results_container.empty()
 

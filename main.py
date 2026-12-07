@@ -1,20 +1,39 @@
 import os
 import asyncio
+import inspect
+import uuid
 from dotenv import load_dotenv
 
 from agent_framework import Agent
+from agent_framework.openai import OpenAIChatCompletionClient
 from agent_framework.orchestrations import MagenticBuilder
-from agent_framework_openai import OpenAIChatCompletionClient
+from agent_middleware import TokenUsageMiddleware, ToolAuditMiddleware
 from agents.flightsearch import search_flights
 from agents.hotels import search_hotels
 from agents.sightseeing import search_sightseeing
 from agents.tripadvisor import search_tripadvisor
 from agents.cost_calculator import calculate_trip_cost
 from agents.itinerary_generator import generate_itinerary
+from observability import configure_observability
+from telemetry_store import finish_run, start_run
+from workflow_stream import stream_agent_messages
 
 
 # Load environment variables
 load_dotenv()
+configure_observability()
+RUN_ID = str(uuid.uuid4())
+
+
+def create_agent(**kwargs):
+    agent_name = kwargs["name"]
+    return Agent(
+        **kwargs,
+        middleware=[
+            ToolAuditMiddleware(run_id=RUN_ID, agent_name=agent_name),
+            TokenUsageMiddleware(run_id=RUN_ID, agent_name=agent_name),
+        ],
+    )
 
 ENDPOINT = os.getenv("AZURE_OPENAI_ENDPOINT")
 DEPLOYMENT_NAME = os.getenv("AZURE_OPENAI_DEPLOYMENT_NAME")
@@ -35,7 +54,7 @@ else:
 azure_chat_client = OpenAIChatCompletionClient(**client_kwargs)
 
 # Create participant agents
-flight_agent = Agent(
+flight_agent = create_agent(
     name="FlightAgent",
     description="Handles flight search and booking",
     instructions="Search for flights based on user criteria.",
@@ -43,7 +62,7 @@ flight_agent = Agent(
     tools=[search_flights]
 )
 
-hotel_agent = Agent(
+hotel_agent = create_agent(
     name="HotelAgent",
     description="Handles hotel search and booking",
     instructions="Search for hotels based on user criteria for dates availability and price.",
@@ -52,7 +71,7 @@ hotel_agent = Agent(
 )
 
 
-sightseeing_agent = Agent(
+sightseeing_agent = create_agent(
     name="SightseeingAgent",
     description="Handles sightseeing recommendations",
     instructions="Suggest sightseeing options based on location and date.",
@@ -62,7 +81,7 @@ sightseeing_agent = Agent(
 
 
 
-tripadvisor_agent = Agent(
+tripadvisor_agent = create_agent(
     name="TripAdvisorAgent",
     description="Handles TripAdvisor attraction recommendations",
     instructions="Suggest top places and activities using TripAdvisor-style travel data.",
@@ -70,7 +89,7 @@ tripadvisor_agent = Agent(
     tools=[search_tripadvisor]
 )
 
-cost_calculator_agent = Agent(
+cost_calculator_agent = create_agent(
     name="CostCalculatorAgent",
     description="Calculates the total cost of the travel plan",
     instructions="Calculate the approximate total cost of flights, hotels, and activities by taking information of flight prices, hotel rates, and activity costs.",
@@ -78,7 +97,7 @@ cost_calculator_agent = Agent(
     tools=[calculate_trip_cost]
 )
 
-itinerary_agent = Agent(
+itinerary_agent = create_agent(
     name="ItineraryAgent",
     description="Creates a structured day-by-day itinerary with itemized costs",
     instructions=(
@@ -92,7 +111,7 @@ itinerary_agent = Agent(
     tools=[generate_itinerary]
 )
 
-manager_agent = Agent(
+manager_agent = create_agent(
     name="MagenticManager",
     description="Orchestrator that coordinates travel planning workflow",
     instructions=(
@@ -106,30 +125,42 @@ manager_agent = Agent(
 )
 
 # Build Magentic workflow
-workflow = MagenticBuilder(
-    participants=[
-        flight_agent,
-        hotel_agent,
-        sightseeing_agent,
-        tripadvisor_agent,
-        cost_calculator_agent,
-        itinerary_agent,
-    ],
-    manager_agent=manager_agent,
-    intermediate_outputs=True,
-    max_round_count=10,
-    max_stall_count=3,
-    max_reset_count=2,
-).build()
+participants = [
+    flight_agent,
+    hotel_agent,
+    sightseeing_agent,
+    tripadvisor_agent,
+    cost_calculator_agent,
+    itinerary_agent,
+]
+supported_params = set(inspect.signature(MagenticBuilder.__init__).parameters)
+builder_kwargs = {
+    "participants": participants,
+    "manager_agent": manager_agent,
+}
+for key, value in {
+    "intermediate_output_from": participants,
+    "intermediate_outputs": True,
+    "max_round_count": 10,
+    "max_stall_count": 3,
+    "max_reset_count": 2,
+}.items():
+    if key in supported_params:
+        builder_kwargs[key] = value
+workflow = MagenticBuilder(**builder_kwargs).build()
 
 
 async def run_travel_workflow(task: str):
-    async for event in workflow.run(task, stream=True):
-        if hasattr(event, "data") and hasattr(event.data, "agent_response"):
-            response = getattr(event.data.agent_response, "text", None)
-            if response:
-                print("\n--- Agent Response ---\n")
-                print(response)
+    start_run(task, DEPLOYMENT_NAME or "unknown", run_id=RUN_ID)
+    try:
+        async for agent_name, response in stream_agent_messages(workflow, task, RUN_ID):
+            print(f"\n--- {agent_name} ---\n")
+            print(response)
+    except Exception as error:
+        finish_run(RUN_ID, "failed", type(error).__name__)
+        raise
+    else:
+        finish_run(RUN_ID, "completed")
 
 
 if __name__ == "__main__":

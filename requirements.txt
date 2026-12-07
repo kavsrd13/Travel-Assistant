@@ -1,9 +1,12 @@
-agent-framework
-agent-framework-openai
-agent-framework-orchestrations
+agent-framework-core==1.26.0
+agent-framework-openai==1.18.2
+agent-framework-orchestrations==1.4.2
 pydantic
 typing-extensions
 python-dotenv
 serpapi
-streamlit
+streamlit>=1.50
 fpdf2
+# Agent Framework currently imports the SDK LoggingHandler removed in 1.46.
+opentelemetry-api<1.46
+opentelemetry-sdk<1.46

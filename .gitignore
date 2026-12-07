@@ -1,5 +1,6 @@
 # Environment & secrets
 .env
+.streamlit/secrets.toml
 
 # Python
 __pycache__/
@@ -27,3 +28,4 @@ Thumbs.db
 
 # User data
 user_threads/
+.data/

@@ -121,3 +121,114 @@ Windows PowerShell alternative:
 
 - Do **not** commit `.env`.
 - If keys were shared publicly, rotate them.
+
+---
+
+## Deploy to Azure Container Apps
+
+The app is packaged in the included `Dockerfile`. The GitHub Actions workflow builds
+from that Dockerfile and deploys the app to Azure Container Apps whenever code is
+pushed to `main`. You can also start a deployment manually from the Actions tab.
+
+### One-time Azure setup
+
+1. Install the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli)
+   and sign in:
+
+   ```bash
+   az login
+   ```
+
+2. Create a resource group. Choose a region that supports Azure Container Apps:
+
+   ```bash
+   az group create --name travel-assistant-rg --location eastus
+   ```
+
+3. Bootstrap the Container App once from the repository root. This creates the
+   app, environment, and supporting registry; use the same resource group and
+   location that you will configure in GitHub:
+
+   ```bash
+   az containerapp up --name travel-assistant --resource-group travel-assistant-rg --location eastus --source . --ingress external --target-port 8501
+   ```
+
+4. Create a GitHub Actions service principal with Contributor access to only
+   this resource group. In PowerShell:
+
+   ```powershell
+   $SUBSCRIPTION_ID = az account show --query id --output tsv
+   az ad sp create-for-rbac --name travel-assistant-github --role Contributor --scopes "/subscriptions/$SUBSCRIPTION_ID/resourceGroups/travel-assistant-rg" --json-auth
+   ```
+
+   Copy the complete JSON response into the GitHub repository secret
+   `AZURE_CREDENTIALS`. Keep this secret private.
+
+5. Grant the service principal permission to push the updated image to the
+   registry created during bootstrap. Replace the client ID with the `clientId`
+   value from the JSON response:
+
+   ```powershell
+   $CLIENT_ID = "<clientId from the JSON response>"
+   $ACR_NAME = az acr list --resource-group travel-assistant-rg --query "[0].name" --output tsv
+   $ACR_ID = az acr show --name $ACR_NAME --query id --output tsv
+   az role assignment create --assignee $CLIENT_ID --role AcrPush --scope $ACR_ID
+   ```
+
+### GitHub configuration
+
+In the repository's **Settings → Secrets and variables → Actions**, add:
+
+**Secrets**
+
+| Name | Value |
+| --- | --- |
+| `AZURE_CREDENTIALS` | JSON from the service-principal command above |
+| `AZURE_OPENAI_API_KEY` | Azure OpenAI key |
+| `SERPAPI_KEY` | SerpAPI key |
+
+For the protected admin dashboard, also add `ADMIN_USERNAME`,
+`ADMIN_PASSWORD_SALT`, and `ADMIN_PASSWORD_HASH`. Generate the password hash
+locally with `python admin_auth.py`; do not store the plaintext admin password.
+
+**Variables**
+
+| Name | Example |
+| --- | --- |
+| `AZURE_RESOURCE_GROUP` | `travel-assistant-rg` |
+| `AZURE_LOCATION` | `eastus` |
+| `AZURE_CONTAINER_APP_NAME` | `travel-assistant` (lowercase letters, digits, hyphens) |
+| `AZURE_OPENAI_ENDPOINT` | `https://your-resource.openai.azure.com/openai/v1` |
+| `AZURE_OPENAI_DEPLOYMENT_NAME` | Your deployed model name |
+| `AZURE_OPENAI_API_VERSION` | `2024-12-01-preview` |
+
+After setting these values, push a commit to `main`. The **Deploy Travel Assistant
+to Azure** workflow builds the container, provisions or updates the Container App,
+configures its runtime settings, and prints the app URL in the workflow logs.
+
+### Local container smoke test
+
+```bash
+docker build -t travel-assistant .
+docker run --rm -p 8501:8501 --env-file .env travel-assistant
+```
+
+Open `http://localhost:8501`.
+
+### Deployment notes
+
+- `.env`, local virtual environments, and local telemetry data are excluded from
+  the image build.
+- Production payload capture is disabled by default. Keep
+  `ENABLE_SENSITIVE_DATA=false` unless you have a deliberate, secure reason to
+  retain conversation and tool payloads.
+- The app's SQLite telemetry database is stored in the container's temporary
+  filesystem and is not durable across replacement or restart. Use a persistent
+  database or mounted storage if production telemetry retention is required.
+- External ingress makes the travel-planning page publicly reachable; it does not
+  currently require traveler sign-in. Add access control and request limits before
+  sharing it broadly, since visitors can trigger usage billed to your API accounts.
+- The workflow allows the app to scale to zero and caps it at two replicas as a
+  basic cost guard. Review the Container Apps scaling and pricing settings for
+  your expected traffic.
+- Container Apps and Azure OpenAI/SerpAPI usage can incur charges.

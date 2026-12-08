@@ -226,3 +226,162 @@ def _render_table(pdf: FPDF, rows: list[list[str]]):
             for cell in row:
                 pdf.cell(col_w, 7, cell[:40], border=1, fill=fill)
             pdf.ln()
+
+
+def _normalize_section_title(agent_name: str) -> str:
+    mapping = {
+        "FlightAgent": "Flight Options",
+        "HotelAgent": "Hotel Recommendations",
+        "SightseeingAgent": "Things to Do",
+        "TripAdvisorAgent": "Top Attractions",
+        "CostCalculatorAgent": "Budget Summary",
+        "ItineraryAgent": "Detailed Itinerary",
+        "MagenticManager": "Trip Plan Overview",
+    }
+    return mapping.get(agent_name, "Travel Insights")
+
+
+def _extract_budget_highlights(content: str) -> list[str]:
+    lines = [ln.strip() for ln in content.splitlines() if ln.strip()]
+    candidates: list[str] = []
+    keywords = ("total", "budget", "cost", "grand total", "estimated")
+    for line in lines:
+        low = line.lower()
+        if any(k in low for k in keywords):
+            candidates.append(_clean_text(line))
+        if len(candidates) >= 4:
+            break
+    return candidates
+
+
+def _extract_top_bullets(content: str, max_items: int = 5) -> list[str]:
+    bullets: list[str] = []
+    for raw in content.splitlines():
+        stripped = raw.strip()
+        if stripped.startswith(("- ", "* ")):
+            bullets.append(_clean_text(stripped[2:].strip()))
+        if len(bullets) >= max_items:
+            break
+    return bullets
+
+
+def generate_pdf(agent_responses: list[tuple[str, str]]) -> bytes:
+    """Build a polished executive PDF from the list of (agent_name, text) responses."""
+    pdf = ItineraryPDF(title="Executive Travel Report")
+    pdf.alias_nb_pages()
+    pdf.add_page()
+    pdf.set_auto_page_break(auto=True, margin=20)
+
+    generated = datetime.now().strftime("%d %b %Y, %I:%M %p")
+
+    # Executive cover block
+    pdf.set_fill_color(237, 245, 255)
+    pdf.set_draw_color(191, 219, 254)
+    pdf.rounded_rect(pdf.l_margin, pdf.get_y(), pdf._content_width, 28, 2, style="DF")
+    pdf.set_xy(pdf.l_margin + 8, pdf.get_y() + 5)
+    pdf.set_text_color(30, 58, 138)
+    pdf.set_font("Helvetica", "B", 14)
+    pdf.cell(0, 7, "Executive Summary", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_x(pdf.l_margin + 8)
+    pdf.set_font("Helvetica", "", 10)
+    pdf.set_text_color(55, 65, 81)
+    pdf.cell(0, 6, f"Generated on {generated}", new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(16)
+
+    # Summary table (compact)
+    pdf.set_font("Helvetica", "B", 11)
+    pdf.set_text_color(31, 41, 55)
+    pdf.cell(0, 7, "Report Coverage", new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(1)
+
+    coverage_rows = [["Section", "Included"]]
+    seen_sections = {_normalize_section_title(name) for name, _ in agent_responses}
+    for section in [
+        "Trip Plan Overview",
+        "Flight Options",
+        "Hotel Recommendations",
+        "Things to Do",
+        "Top Attractions",
+        "Budget Summary",
+        "Detailed Itinerary",
+    ]:
+        coverage_rows.append([section, "Yes" if section in seen_sections else "No"])
+    _render_table(pdf, coverage_rows)
+    pdf.ln(4)
+
+    # Budget highlights from all content
+    all_text = "\n".join(content for _, content in agent_responses)
+    budget_points = _extract_budget_highlights(all_text)
+    if budget_points:
+        pdf.set_font("Helvetica", "B", 11)
+        pdf.set_text_color(31, 41, 55)
+        pdf.cell(0, 7, "Budget Highlights", new_x="LMARGIN", new_y="NEXT")
+        pdf.set_font("Helvetica", "", 10)
+        pdf.set_text_color(36, 36, 36)
+        for point in budget_points:
+            _safe_multi_cell(pdf, f"- {point}", h=6)
+        pdf.ln(2)
+
+    # Sectioned content
+    for agent_name, raw_text in agent_responses:
+        section_title = _normalize_section_title(agent_name)
+        text = _clean_text(raw_text)
+
+        pdf.set_fill_color(239, 246, 255)
+        pdf.set_draw_color(147, 197, 253)
+        pdf.rect(pdf.l_margin, pdf.get_y(), pdf._content_width, 9, style="DF")
+        pdf.set_font("Helvetica", "B", 12)
+        pdf.set_text_color(30, 58, 138)
+        pdf.cell(pdf._content_width, 9, f"  {section_title}", new_x="LMARGIN", new_y="NEXT")
+        pdf.ln(2)
+
+        bullets = _extract_top_bullets(text, max_items=4)
+        if bullets:
+            pdf.set_font("Helvetica", "B", 10)
+            pdf.set_text_color(55, 65, 81)
+            pdf.cell(0, 6, "Key Points", new_x="LMARGIN", new_y="NEXT")
+            pdf.set_font("Helvetica", "", 10)
+            pdf.set_text_color(36, 36, 36)
+            for item in bullets:
+                _safe_multi_cell(pdf, f"- {item}", h=6)
+            pdf.ln(1)
+
+        lines = text.split("\n")
+        table_buffer: list[list[str]] = []
+        for line in lines:
+            row = _try_parse_table(line)
+            if row is not None:
+                table_buffer.append(row)
+                continue
+
+            if table_buffer:
+                _render_table(pdf, table_buffer)
+                table_buffer = []
+
+            stripped = line.strip()
+            if not stripped:
+                pdf.ln(2)
+                continue
+
+            if stripped.startswith("#"):
+                heading_text = stripped.lstrip("#").strip()
+                pdf.set_font("Helvetica", "B", 11)
+                pdf.set_text_color(65, 72, 104)
+                _safe_multi_cell(pdf, heading_text, h=7)
+                pdf.ln(1)
+                continue
+
+            pdf.set_font("Helvetica", "", 10)
+            pdf.set_text_color(36, 36, 36)
+            if stripped.startswith(("- ", "* ")):
+                stripped = f"- {stripped[2:].strip()}"
+            _safe_multi_cell(pdf, stripped, h=6)
+
+        if table_buffer:
+            _render_table(pdf, table_buffer)
+
+        pdf.ln(5)
+
+    buf = io.BytesIO()
+    pdf.output(buf)
+    return buf.getvalue()

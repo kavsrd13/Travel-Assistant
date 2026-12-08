@@ -37,14 +37,35 @@ st.markdown("""
 <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
 
-    .main { background: linear-gradient(135deg, #0f0c29 0%, #302b63 50%, #24243e 100%); }
-    .stApp { background: linear-gradient(135deg, #0f0c29 0%, #302b63 50%, #24243e 100%); }
+    :root {
+        --bg-primary: #f5f8ff;
+        --bg-secondary: #ffffff;
+        --text-primary: #1f2937;
+        --text-secondary: #6b7280;
+        --accent: #2563eb;
+        --accent-soft: #dbeafe;
+        --border: #e5e7eb;
+        --card-shadow: 0 6px 24px rgba(15, 23, 42, 0.08);
+    }
+
+    .stApp {
+        font-family: 'Inter', sans-serif;
+        color: var(--text-primary);
+    }
+
+    .stApp.theme-light {
+        background: linear-gradient(180deg, #f8fbff 0%, #f3f7ff 45%, #eef3ff 100%);
+    }
+
+    .stApp.theme-ocean {
+        background: linear-gradient(180deg, #eef8ff 0%, #ecfeff 45%, #f0f9ff 100%);
+    }
 
     .hero-title {
         font-family: 'Inter', sans-serif;
         font-size: 2.8rem;
         font-weight: 700;
-        background: linear-gradient(90deg, #00d2ff, #7b2ff7, #ff6b6b);
+        background: linear-gradient(90deg, #2563eb, #0ea5e9, #3b82f6);
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
         text-align: center;
@@ -54,7 +75,7 @@ st.markdown("""
     .hero-sub {
         font-family: 'Inter', sans-serif;
         font-size: 1.05rem;
-        color: #a0a0c0;
+        color: var(--text-secondary);
         text-align: center;
         margin-top: 4px;
         margin-bottom: 30px;
@@ -62,44 +83,44 @@ st.markdown("""
 
     /* Sidebar */
     section[data-testid="stSidebar"] {
-        background: linear-gradient(180deg, #1a1a3e 0%, #16163a 100%);
-        border-right: 1px solid rgba(123, 47, 247, 0.15);
+        background: #ffffff;
+        border-right: 1px solid var(--border);
     }
     section[data-testid="stSidebar"] .stMarkdown h3 {
-        color: #c0c0ff !important;
+        color: #1e3a8a !important;
         font-family: 'Inter', sans-serif;
     }
 
     /* Agent card */
     .agent-card {
-        background: rgba(255,255,255,0.04);
-        border: 1px solid rgba(123, 47, 247, 0.25);
+        background: #ffffff;
+        border: 1px solid var(--border);
         border-radius: 12px;
         padding: 16px 18px;
         margin-bottom: 14px;
-        backdrop-filter: blur(6px);
         transition: border-color 0.3s;
+        box-shadow: var(--card-shadow);
     }
-    .agent-card:hover { border-color: rgba(0,210,255,0.5); }
+    .agent-card:hover { border-color: #93c5fd; }
     .agent-name {
         font-family: 'Inter', sans-serif;
         font-weight: 600;
         font-size: 0.95rem;
-        color: #e0e0ff;
+        color: var(--text-primary);
         margin-bottom: 2px;
     }
     .agent-desc {
         font-family: 'Inter', sans-serif;
         font-size: 0.82rem;
-        color: #9090b0;
+        color: var(--text-secondary);
     }
 
     /* Status pill */
     .status-connected {
         display: inline-block;
-        background: rgba(0,200,83,0.15);
-        color: #00c853;
-        border: 1px solid rgba(0,200,83,0.3);
+        background: #dcfce7;
+        color: #166534;
+        border: 1px solid #86efac;
         border-radius: 20px;
         padding: 4px 14px;
         font-size: 0.78rem;
@@ -108,9 +129,9 @@ st.markdown("""
     }
     .status-disconnected {
         display: inline-block;
-        background: rgba(255,82,82,0.15);
-        color: #ff5252;
-        border: 1px solid rgba(255,82,82,0.3);
+        background: #fee2e2;
+        color: #991b1b;
+        border: 1px solid #fca5a5;
         border-radius: 20px;
         padding: 4px 14px;
         font-size: 0.78rem;
@@ -120,7 +141,7 @@ st.markdown("""
 
     /* Chat messages */
     .user-msg {
-        background: linear-gradient(135deg, #7b2ff7 0%, #5b1fd7 100%);
+        background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
         color: #ffffff;
         border-radius: 18px 18px 4px 18px;
         padding: 14px 20px;
@@ -128,34 +149,34 @@ st.markdown("""
         max-width: 75%;
         font-family: 'Inter', sans-serif;
         font-size: 0.95rem;
-        box-shadow: 0 4px 15px rgba(123,47,247,0.25);
+        box-shadow: 0 6px 18px rgba(37, 99, 235, 0.25);
         width: fit-content;
         margin-left: auto;
     }
     .bot-msg {
-        background: rgba(255,255,255,0.06);
-        border: 1px solid rgba(255,255,255,0.08);
-        color: #e0e0f0;
+        background: #ffffff;
+        border: 1px solid var(--border);
+        color: var(--text-primary);
         border-radius: 18px 18px 18px 4px;
         padding: 14px 20px;
         margin: 8px auto 8px 0;
         max-width: 85%;
         font-family: 'Inter', sans-serif;
         font-size: 0.93rem;
-        backdrop-filter: blur(6px);
+        box-shadow: var(--card-shadow);
         line-height: 1.6;
     }
     .bot-msg table { width: 100%; border-collapse: collapse; margin: 10px 0; }
-    .bot-msg th { background: rgba(123,47,247,0.2); color: #d0d0ff; padding: 8px 12px; text-align: left; border-bottom: 1px solid rgba(123,47,247,0.3); font-size: 0.85rem; }
-    .bot-msg td { padding: 7px 12px; border-bottom: 1px solid rgba(255,255,255,0.05); font-size: 0.85rem; }
-    .bot-msg a { color: #00d2ff; text-decoration: none; }
+    .bot-msg th { background: #eff6ff; color: #1e3a8a; padding: 8px 12px; text-align: left; border-bottom: 1px solid #bfdbfe; font-size: 0.85rem; }
+    .bot-msg td { padding: 7px 12px; border-bottom: 1px solid #e5e7eb; font-size: 0.85rem; }
+    .bot-msg a { color: #2563eb; text-decoration: none; }
     .bot-msg a:hover { text-decoration: underline; }
 
     .agent-label {
         font-family: 'Inter', sans-serif;
         font-size: 0.72rem;
         font-weight: 600;
-        color: #7b2ff7;
+        color: #2563eb;
         text-transform: uppercase;
         letter-spacing: 1px;
         margin-bottom: 4px;
@@ -166,18 +187,18 @@ st.markdown("""
         display: flex;
         align-items: center;
         gap: 10px;
-        background: rgba(123,47,247,0.08);
-        border: 1px solid rgba(123,47,247,0.2);
+        background: #eff6ff;
+        border: 1px solid #bfdbfe;
         border-radius: 12px;
         padding: 12px 18px;
         margin: 8px 0;
-        color: #b0b0d0;
+        color: #1e3a8a;
         font-family: 'Inter', sans-serif;
         font-size: 0.88rem;
     }
     .pulse-dot {
         width: 8px; height: 8px;
-        background: #7b2ff7;
+        background: #2563eb;
         border-radius: 50%;
         animation: pulse 1.2s ease-in-out infinite;
     }
@@ -188,23 +209,23 @@ st.markdown("""
 
     /* Quick prompts */
     .quick-btn button {
-        background: rgba(123,47,247,0.1) !important;
-        border: 1px solid rgba(123,47,247,0.3) !important;
-        color: #c0c0ff !important;
+        background: #ffffff !important;
+        border: 1px solid #bfdbfe !important;
+        color: #1e3a8a !important;
         border-radius: 20px !important;
         font-family: 'Inter', sans-serif !important;
         font-size: 0.82rem !important;
         transition: all 0.3s !important;
     }
     .quick-btn button:hover {
-        background: rgba(123,47,247,0.25) !important;
-        border-color: #7b2ff7 !important;
+        background: #eff6ff !important;
+        border-color: #60a5fa !important;
     }
 
     /* Agent response stream card */
     .stream-card {
-        background: rgba(255,255,255,0.03);
-        border-left: 3px solid #7b2ff7;
+        background: #ffffff;
+        border-left: 3px solid #2563eb;
         border-radius: 0 12px 12px 0;
         padding: 12px 18px;
         margin: 6px 0;
@@ -213,24 +234,24 @@ st.markdown("""
     .stream-agent {
         font-size: 0.75rem;
         font-weight: 600;
-        color: #00d2ff;
+        color: #1d4ed8;
         text-transform: uppercase;
         letter-spacing: 0.5px;
         margin-bottom: 6px;
     }
     .stream-text {
-        color: #d0d0f0;
+        color: var(--text-primary);
         font-size: 0.9rem;
         line-height: 1.6;
     }
 
     /* Input */
-    .stChatInput > div { border-color: rgba(123,47,247,0.3) !important; }
-    .stChatInput input { color: #e0e0f0 !important; font-family: 'Inter', sans-serif !important; }
+    .stChatInput > div { border-color: #bfdbfe !important; background: #ffffff !important; }
+    .stChatInput input { color: var(--text-primary) !important; font-family: 'Inter', sans-serif !important; }
 
     .footer-text {
         text-align: center;
-        color: #606080;
+        color: #6b7280;
         font-size: 0.75rem;
         font-family: 'Inter', sans-serif;
         margin-top: 30px;
@@ -241,7 +262,7 @@ st.markdown("""
     .section-divider {
         border: 0;
         height: 1px;
-        background: linear-gradient(90deg, transparent, rgba(123,47,247,0.3), transparent);
+        background: linear-gradient(90deg, transparent, #bfdbfe, transparent);
         margin: 20px 0;
     }
 
@@ -252,11 +273,12 @@ st.markdown("""
 
     /* Search bar area */
     .search-bar-area {
-        background: rgba(255,255,255,0.03);
-        border: 1px solid rgba(123,47,247,0.2);
+        background: #ffffff;
+        border: 1px solid var(--border);
         border-radius: 16px;
         padding: 16px 20px;
         margin: 10px 0 20px 0;
+        box-shadow: var(--card-shadow);
     }
 </style>
 """, unsafe_allow_html=True)
@@ -275,6 +297,21 @@ AGENT_ICONS = {
 
 def get_icon(name: str) -> str:
     return AGENT_ICONS.get(name, "🤖")
+
+
+AGENT_LABELS = {
+    "FlightAgent": "Flight options",
+    "HotelAgent": "Hotel recommendations",
+    "SightseeingAgent": "Things to do",
+    "TripAdvisorAgent": "Top attractions",
+    "CostCalculatorAgent": "Budget summary",
+    "ItineraryAgent": "Final itinerary",
+    "MagenticManager": "Trip planner",
+}
+
+
+def get_display_label(name: str) -> str:
+    return AGENT_LABELS.get(name, "Travel assistant")
 
 
 def safe_html(text: str) -> str:
@@ -406,6 +443,9 @@ def build_workflow(
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
+if "ui_theme" not in st.session_state:
+    st.session_state.ui_theme = "Light"
+
 # Automatically configure from environment variables
 if "configured" not in st.session_state:
     env_endpoint = os.getenv("AZURE_OPENAI_ENDPOINT")
@@ -429,12 +469,21 @@ if "configured" not in st.session_state:
 with st.sidebar:
     st.markdown("### 🔑 System Status")
 
+    selected_theme = st.selectbox(
+        "Theme",
+        ["Light", "Ocean"],
+        index=0 if st.session_state.ui_theme == "Light" else 1,
+        key="theme_selector",
+        help="Choose a dynamic professional light theme.",
+    )
+    st.session_state.ui_theme = selected_theme
+
     if st.session_state.configured:
         # Re-inject SERP key on every rerun so tool functions can access it
         os.environ["SERPAPI_KEY"] = st.session_state.serp_api_key
         
         st.markdown('<span class="status-connected">● Connected</span>', unsafe_allow_html=True)
-        st.caption(f"Model: {st.session_state.azure_deployment}")
+        st.caption("Ready to plan your trip")
         
         if st.session_state.messages:
             if st.button("🔄 Start Fresh", key="sidebar_start_fresh", use_container_width=True):
@@ -447,36 +496,40 @@ with st.sidebar:
         st.error("Please ensure your `.env` file contains all required Azure OpenAI and SerpAPI credentials.")
 
     st.markdown("---")
-    st.markdown("### 🤖 Agent Team")
+    st.markdown("### 🧳 Planning modules")
     agents_info = [
-        ("FlightAgent", "Real-time flights via Google Flights"),
-        ("HotelAgent", "Hotels & pricing via Google Hotels"),
-        ("SightseeingAgent", "Attractions via Google Maps"),
-        ("TripAdvisorAgent", "Top places via TripAdvisor"),
-        ("CostCalculatorAgent", "Total trip cost estimator"),
-        ("ItineraryAgent", "Day-by-day itinerary & cost breakdown"),
-        ("MagenticManager", "Orchestrates the full workflow"),
+        ("FlightAgent", "Best flight options by schedule and fare"),
+        ("HotelAgent", "Hotel picks by value, rating, and location"),
+        ("SightseeingAgent", "Daily activities and must-visit places"),
+        ("TripAdvisorAgent", "Traveler-favorite attractions"),
+        ("CostCalculatorAgent", "End-to-end trip budget estimate"),
+        ("ItineraryAgent", "Structured day-by-day plan"),
     ]
     for name, desc in agents_info:
         st.markdown(
             f'<div class="agent-card">'
-            f'<div class="agent-name">{get_icon(name)} {name}</div>'
+            f'<div class="agent-name">{get_icon(name)} {get_display_label(name)}</div>'
             f'<div class="agent-desc">{desc}</div>'
             f"</div>",
             unsafe_allow_html=True,
         )
 
     st.markdown("---")
-    st.markdown("### ⚙️ Powered by")
+    st.markdown("### ✅ Included in your plan")
     st.markdown(
-        '<div style="color:#9090b0; font-size:0.82rem; font-family:\'Inter\',sans-serif; line-height:1.8;">'
-        "Microsoft Agent Framework<br>"
-        "Azure OpenAI<br>"
-        "SerpAPI (Google & TripAdvisor)<br>"
-        "Streamlit"
+        '<div style="color:#6b7280; font-size:0.82rem; font-family:\'Inter\',sans-serif; line-height:1.8;">'
+        "Flight shortlist with timing and fares<br>"
+        "Hotel shortlist with nightly pricing<br>"
+        "Attractions and local experiences<br>"
+        "Detailed day-wise itinerary + total budget"
         "</div>",
         unsafe_allow_html=True,
     )
+
+st.markdown(
+    f"<script>document.body.querySelector('.stApp')?.classList.add('theme-{'ocean' if st.session_state.ui_theme == 'Ocean' else 'light'}');</script>",
+    unsafe_allow_html=True,
+)
 
 # ── Header ───────────────────────────────────────────────────────────────────
 hcol1, hcol2, hcol3 = st.columns([1, 6, 1])
@@ -484,7 +537,7 @@ with hcol1:
     st.write("")  # spacer
 with hcol2:
     st.markdown('<div class="hero-title">✈️ Travel Assistant</div>', unsafe_allow_html=True)
-    st.markdown('<div class="hero-sub">AI-powered multi-agent travel planner — powered by Azure OpenAI & SerpAPI</div>', unsafe_allow_html=True)
+    st.markdown('<div class="hero-sub">Professional trip planning with flights, hotels, attractions, and day-wise itinerary</div>', unsafe_allow_html=True)
 with hcol3:
     st.write("")  # spacer
     if st.session_state.configured and st.session_state.messages:
@@ -529,7 +582,7 @@ for msg in st.session_state.messages:
     else:
         icon = get_icon(msg.get("agent", ""))
         agent_name = msg.get("agent", "Assistant")
-        st.markdown(f'<div class="agent-label">{icon} {agent_name}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="agent-label">{icon} {get_display_label(agent_name)}</div>', unsafe_allow_html=True)
         st.markdown(f'<div class="bot-msg">{msg["content"]}</div>', unsafe_allow_html=True)
 
 # ── Quick prompts ────────────────────────────────────────────────────────────
@@ -628,7 +681,7 @@ if search_clicked and user_input:
                 f'border-radius:12px;padding:10px 16px;margin-bottom:8px;">'
                 f'<summary style="color:{clr};font-weight:600;font-size:0.88rem;list-style:none;'
                 f'display:flex;align-items:center;gap:8px;cursor:pointer;">'
-                f'<span style="font-size:1.1rem;">{ico}</span>{name}'
+                f'<span style="font-size:1.1rem;">{ico}</span>{get_display_label(name)}'
                 f'<span style="margin-left:auto;color:#00c853;font-size:0.75rem;font-weight:700;">✓ Done</span>'
                 f'</summary>'
                 f'<div style="color:#b0b0c8;font-size:0.83rem;margin-top:8px;line-height:1.6;">{snippet}</div>'
@@ -645,7 +698,7 @@ if search_clicked and user_input:
                 f'<div style="display:flex;align-items:center;gap:14px;margin-bottom:18px;'
                 f'padding-bottom:14px;border-bottom:1px solid {clr}33;">'
                 f'<span style="font-size:2.2rem;">{ico}</span>'
-                f'<div><div style="color:{clr};font-size:1.15rem;font-weight:700;">{cur}</div>'
+                f'<div><div style="color:{clr};font-size:1.15rem;font-weight:700;">{get_display_label(cur)}</div>'
                 f'<div style="color:#707080;font-size:0.78rem;">Analyzing…</div></div>'
                 f'<div style="margin-left:auto;background:{clr}22;border:1px solid {clr}66;'
                 f'border-radius:20px;padding:4px 14px;color:{clr};font-size:0.78rem;font-weight:700;">● LIVE</div>'
@@ -698,13 +751,13 @@ if search_clicked and user_input:
         st.markdown(
             '<div style="color:#606070;font-family:\'Inter\',sans-serif;font-size:0.75rem;'
             'font-weight:700;letter-spacing:1.8px;text-transform:uppercase;margin:28px 0 10px;">'
-            '◈ AGENT REPORTS</div>',
+            '◈ TRAVEL PLANNING DETAILS</div>',
             unsafe_allow_html=True,
         )
         for name in specialist_names:
             clr = _COLORS.get(name, "#7b2ff7")
             ico = get_icon(name)
-            with st.expander(f"{ico}  {name}", expanded=False):
+            with st.expander(f"{ico}  {get_display_label(name)}", expanded=False):
                 st.markdown(agent_texts[name])
 
     for name in final_names:
@@ -718,7 +771,7 @@ if search_clicked and user_input:
             f'<span style="font-size:2.4rem;">{ico}</span>'
             f'<div><div style="color:{clr};font-family:\'Inter\',sans-serif;font-size:1.35rem;font-weight:700;">'
             f'Your Complete Travel Plan</div>'
-            f'<div style="color:#707080;font-size:0.82rem;">Compiled by {name}</div></div>'
+            f'<div style="color:#707080;font-size:0.82rem;">Ready for review and booking</div></div>'
             f'</div></div>',
             unsafe_allow_html=True,
         )
